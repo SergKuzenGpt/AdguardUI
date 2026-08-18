@@ -1,0 +1,666 @@
+#!/opt/bin/sh
+# AdGuard VPN Panel v2 API. Requires jq and GNU timeout from Entware.
+
+PATH=/opt/bin:/opt/sbin:/opt/usr/bin:/opt/usr/sbin:/bin:/sbin:/usr/bin:/usr/sbin
+export PATH
+export HOME=/opt/home/admin
+export XDG_CONFIG_HOME="$HOME/.config"
+export XDG_DATA_HOME="$HOME/.local/share"
+export XDG_CACHE_HOME="$HOME/.cache"
+
+CLI=/opt/bin/adguardvpn-cli
+STATE_DIR=/opt/var/adguard-vpn-panel-v2
+FAVORITES_FILE="$STATE_DIR/favorites.json"
+SETTINGS_FILE="$STATE_DIR/settings.json"
+LAST_LOCATION_FILE="$STATE_DIR/last-location.json"
+LOGIN_OUTPUT_FILE="$STATE_DIR/login.stdout"
+LOGIN_ERROR_FILE="$STATE_DIR/login.stderr"
+LOGIN_EXIT_FILE="$STATE_DIR/login.exit"
+LOGIN_PID_FILE="$STATE_DIR/login.pid"
+LOGIN_STARTED_FILE="$STATE_DIR/login.started"
+LOGIN_RECORDED_FILE="$STATE_DIR/login.recorded"
+WEB_DIR=/opt/share/www/vpn-panel
+ASSETS_DIR="$WEB_DIR/assets"
+ACTIVITY_LOCK_DIR=/tmp/adguard-vpn-panel-v2.activity.lock
+LOCK_DIR=/tmp/adguard-vpn-panel-v2.lock
+MAX_BODY_BYTES=3145728
+MAX_CAPTURE_BYTES=8192
+CLI_TIMEOUT_SECONDS=35
+
+RUN_OUT=''
+RUN_ERR=''
+RUN_DETAILS=''
+RUN_RC=0
+RUN_DURATION_MS=0
+RUN_TRUNCATED=false
+LOCK_HELD=false
+DATA_FILE=''
+DATA_CODE=''
+DATA_MESSAGE=''
+DATA_DETAILS=''
+
+cleanup() {
+  rm -f "$RUN_OUT" "$RUN_ERR" "$RUN_DETAILS"
+  rm -f "$DATA_FILE"
+  [ "$LOCK_HELD" = true ] && rmdir "$LOCK_DIR" 2>/dev/null || true
+}
+
+trap cleanup EXIT HUP INT TERM
+
+send_json() {
+  printf 'Content-Type: application/json\r\n'
+  printf 'Cache-Control: no-store\r\n'
+  printf 'X-Content-Type-Options: nosniff\r\n\r\n'
+  printf '%s\n' "$1"
+}
+
+error_json() {
+  action="$1"
+  code="$2"
+  message="$3"
+  details="$4"
+  exit_code="$5"
+  duration_ms="$6"
+  truncated="$7"
+
+  send_json "$(jq -cn \
+    --arg action "$action" \
+    --arg code "$code" \
+    --arg message "$message" \
+    --arg details "$details" \
+    --argjson exit_code "$exit_code" \
+    --argjson duration_ms "$duration_ms" \
+    --argjson truncated "$truncated" \
+    '{ok:false,action:$action,error:{code:$code,message:$message,details:$details,exit_code:$exit_code,duration_ms:$duration_ms,truncated:$truncated}}')"
+  exit 0
+}
+
+ok_json() {
+  action="$1"
+  data="$2"
+  send_json "$(jq -cn --arg action "$action" --argjson data "$data" '{ok:true,action:$action,data:$data}')"
+  exit 0
+}
+
+require_prerequisites() {
+  [ -x "$CLI" ] || error_json unknown CLI_NOT_FOUND 'AdGuard VPN CLI is unavailable' "$CLI is not executable" null 0 false
+  command -v jq >/dev/null 2>&1 || error_json unknown DEPENDENCY_MISSING 'jq is unavailable' 'Install jq before starting Panel v2.' null 0 false
+  command -v timeout >/dev/null 2>&1 || error_json unknown DEPENDENCY_MISSING 'timeout is unavailable' 'Install coreutils-timeout before starting Panel v2.' null 0 false
+}
+
+read_request() {
+  [ "$REQUEST_METHOD" = POST ] || error_json unknown METHOD_NOT_ALLOWED 'POST required' 'Panel v2 accepts JSON requests only.' null 0 false
+  case "$CONTENT_LENGTH" in
+    ''|*[!0-9]*) error_json unknown INVALID_REQUEST 'Invalid request size' 'Content-Length must be a positive integer.' null 0 false ;;
+  esac
+  [ "$CONTENT_LENGTH" -le "$MAX_BODY_BYTES" ] || error_json unknown REQUEST_TOO_LARGE 'Request is too large' 'The JSON request exceeds the configured limit.' null 0 false
+
+  REQUEST_BODY="$(dd bs=1 count="$CONTENT_LENGTH" 2>/dev/null)"
+  printf '%s' "$REQUEST_BODY" | jq -e 'type == "object"' >/dev/null 2>&1 || error_json unknown INVALID_JSON 'Invalid JSON request' 'Expected a JSON object.' null 0 false
+  ACTION="$(printf '%s' "$REQUEST_BODY" | jq -r '.action // empty')"
+  [ -n "$ACTION" ] || error_json unknown INVALID_ACTION 'Action is required' 'Pass a supported action in the JSON request.' null 0 false
+}
+
+now_ms() {
+  # BusyBox date on Keenetic may print a literal %3N while still returning 0.
+  # A whole-second clock is sufficient for API diagnostics and is portable.
+  seconds="$(date +%s 2>/dev/null)"
+  case "$seconds" in
+    ''|*[!0-9]*) seconds=0 ;;
+  esac
+  printf '%s000\n' "$seconds"
+}
+
+strip_ansi() {
+  awk '{ gsub(/\033\[[0-9;]*[[:alpha:]]/, ""); print }'
+}
+
+run_cli() {
+  RUN_OUT="$(mktemp /tmp/adguard-vpn-panel-v2.out.XXXXXX)" || return 125
+  RUN_ERR="$(mktemp /tmp/adguard-vpn-panel-v2.err.XXXXXX)" || return 125
+  RUN_DETAILS="$(mktemp /tmp/adguard-vpn-panel-v2.details.XXXXXX)" || return 125
+  started="$(now_ms)"
+
+  # Do not use ulimit -f here: the CLI inherits it and also writes its own
+  # state/DNS files. Limit the JSON diagnostic capture below instead.
+  timeout --signal=TERM --kill-after=2s "$CLI_TIMEOUT_SECONDS" "$CLI" "$@" >"$RUN_OUT" 2>"$RUN_ERR"
+  RUN_RC=$?
+  finished="$(now_ms)"
+  RUN_DURATION_MS=$((finished - started))
+
+  out_size="$(wc -c < "$RUN_OUT" 2>/dev/null || printf 0)"
+  err_size="$(wc -c < "$RUN_ERR" 2>/dev/null || printf 0)"
+  RUN_TRUNCATED=false
+  [ "$out_size" -gt "$MAX_CAPTURE_BYTES" ] && RUN_TRUNCATED=true
+  [ "$err_size" -gt "$MAX_CAPTURE_BYTES" ] && RUN_TRUNCATED=true
+
+  {
+    printf 'stdout:\n'
+    head -c "$MAX_CAPTURE_BYTES" "$RUN_OUT" 2>/dev/null
+    printf '\nstderr:\n'
+    head -c "$MAX_CAPTURE_BYTES" "$RUN_ERR" 2>/dev/null
+  } > "$RUN_DETAILS"
+  record_cli_run "$@"
+  return 0
+}
+
+run_error() {
+  action="$1"
+  if cat "$RUN_OUT" "$RUN_ERR" 2>/dev/null | grep -qiE 'not logged in|please log in'; then
+    record_operation_error "$action" 'Требуется вход в AdGuard VPN'
+    error_json "$action" NOT_LOGGED_IN 'AdGuard VPN login is required' "$(cat "$RUN_DETAILS")" "$RUN_RC" "$RUN_DURATION_MS" "$RUN_TRUNCATED"
+  fi
+  [ "$RUN_RC" -eq 124 ] && { record_operation_error "$action" 'Команда VPN превысила время ожидания'; error_json "$action" CLI_TIMEOUT 'AdGuard VPN command timed out' "$(cat "$RUN_DETAILS")" "$RUN_RC" "$RUN_DURATION_MS" "$RUN_TRUNCATED"; }
+  record_operation_error "$action" 'Команда AdGuard VPN завершилась с ошибкой'
+  error_json "$action" CLI_ERROR 'AdGuard VPN command failed' "$(cat "$RUN_DETAILS")" "$RUN_RC" "$RUN_DURATION_MS" "$RUN_TRUNCATED"
+}
+
+activity_file_for_day() { printf '%s/activity-%s.jsonl\n' "$STATE_DIR" "$1"; }
+
+prune_activity() {
+  count=0
+  for file in $(ls -1 "$STATE_DIR"/activity-????-??-??.jsonl 2>/dev/null | sort -r); do
+    count=$((count + 1))
+    [ "$count" -le 3 ] || rm -f "$file"
+  done
+}
+
+record_cli_run() {
+  mkdir -p "$STATE_DIR" || return 0
+  day="$(date +%F 2>/dev/null)"
+  case "$day" in ????-??-??) ;; *) return 0 ;; esac
+  file="$(activity_file_for_day "$day")"
+  command="$CLI"
+  for argument in "$@"; do command="$command $argument"; done
+  origin=system
+  case "$ACTION:$command" in
+    panel.status.refresh:*|panel.locations.refresh:*) origin=user ;;
+    exclusions.mode.set:*'site-exclusions mode general'|exclusions.mode.set:*'site-exclusions mode selective') origin=user ;;
+    vpn.connect.last:*' connect'|vpn.connect.fastest:*' connect --fastest'|vpn.connect.location:*' connect --location '|vpn.disconnect:*' disconnect') origin=user ;;
+  esac
+  entry="$(jq -cn --arg kind cli --arg origin "$origin" --arg action "$ACTION" --arg command "$command" --rawfile stdout "$RUN_OUT" --rawfile stderr "$RUN_ERR" --argjson exit_code "$RUN_RC" --argjson duration_ms "$RUN_DURATION_MS" --argjson truncated "$RUN_TRUNCATED" --argjson timestamp_ms "$(now_ms)" '{kind:$kind,origin:$origin,action:$action,command:$command,stdout:$stdout,stderr:$stderr,exit_code:$exit_code,duration_ms:$duration_ms,truncated:$truncated,timestamp_ms:$timestamp_ms}')" || return 0
+  printf '%s\n' "$entry" >> "$file" || return 0
+  chmod 600 "$file" 2>/dev/null || true
+  prune_activity
+}
+
+record_user_event() {
+  event="$1"
+  label="$2"
+  result="${3:-success}"
+  location="${4:-}"
+  mkdir -p "$STATE_DIR" || return 0
+  day="$(date +%F 2>/dev/null)"
+  case "$day" in ????-??-??) ;; *) return 0 ;; esac
+  entry="$(jq -cn --arg kind event --arg origin user --arg event "$event" --arg label "$label" --arg result "$result" --arg location "$location" --argjson timestamp_ms "$(now_ms)" '{kind:$kind,origin:$origin,event:$event,label:$label,result:$result,location:(if $location == "" then null else $location end),timestamp_ms:$timestamp_ms}')" || return 0
+  printf '%s\n' "$entry" >> "$(activity_file_for_day "$day")" || return 0
+  chmod 600 "$(activity_file_for_day "$day")" 2>/dev/null || true
+  prune_activity
+}
+
+record_operation_error() {
+  action="$1"
+  message="$2"
+  if [ "$message" = 'Требуется вход в AdGuard VPN' ]; then
+    case "$action" in
+      vpn.connect.last|vpn.connect.fastest|vpn.connect.location|vpn.disconnect|exclusions.mode.set|panel.status.refresh|panel.locations.refresh)
+        record_user_event 'auth.required' 'Требуется вход в AdGuard VPN' error
+        ;;
+    esac
+    return
+  fi
+  case "$action" in
+    vpn.connect.last|vpn.connect.fastest|vpn.connect.location) record_user_event 'vpn.connect' 'Ошибка подключения' error ;;
+    vpn.disconnect) record_user_event 'vpn.disconnect' 'Ошибка отключения VPN' error ;;
+    exclusions.mode.set) record_user_event 'mode.set' 'Ошибка смены режима' error ;;
+    panel.status.refresh) record_user_event 'status.refresh' 'Ошибка обновления статуса' error ;;
+    panel.locations.refresh) record_user_event 'locations.refresh' 'Ошибка обновления списка локаций' error ;;
+  esac
+}
+
+login_is_running() {
+  [ -f "$LOGIN_PID_FILE" ] || return 1
+  pid="$(cat "$LOGIN_PID_FILE" 2>/dev/null)"
+  case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$pid" 2>/dev/null
+}
+
+login_url_from_output() {
+  [ -f "$LOGIN_OUTPUT_FILE" ] || return 0
+  sed -n 's/.*\(https:\/\/[^[:space:]]*\).*/\1/p' "$LOGIN_OUTPUT_FILE" | sed -n '1p'
+}
+
+record_completed_login() {
+  [ -f "$LOGIN_EXIT_FILE" ] || return 0
+  [ -f "$LOGIN_RECORDED_FILE" ] && return 0
+  exit_code="$(cat "$LOGIN_EXIT_FILE" 2>/dev/null)"
+  case "$exit_code" in ''|*[!0-9]*) exit_code=125 ;; esac
+  started="$(cat "$LOGIN_STARTED_FILE" 2>/dev/null)"
+  case "$started" in ''|*[!0-9]*) started="$(now_ms)" ;; esac
+  duration=$(( $(now_ms) - started ))
+  [ "$duration" -lt 0 ] && duration=0
+  mkdir -p "$STATE_DIR" || return 0
+  day="$(date +%F 2>/dev/null)"
+  case "$day" in ????-??-??) ;; *) return 0 ;; esac
+  entry="$(jq -cn --arg kind cli --arg action auth.login.start --arg command "$CLI login" --rawfile stdout "$LOGIN_OUTPUT_FILE" --rawfile stderr "$LOGIN_ERROR_FILE" --argjson exit_code "$exit_code" --argjson duration_ms "$duration" --argjson truncated false --argjson timestamp_ms "$(now_ms)" '{kind:$kind,action:$action,command:$command,stdout:$stdout,stderr:$stderr,exit_code:$exit_code,duration_ms:$duration_ms,truncated:$truncated,timestamp_ms:$timestamp_ms}')" || return 0
+  printf '%s\n' "$entry" >> "$(activity_file_for_day "$day")" || return 0
+  chmod 600 "$(activity_file_for_day "$day")" 2>/dev/null || true
+  : > "$LOGIN_RECORDED_FILE"
+  if [ "$exit_code" -eq 0 ]; then
+    record_user_event 'auth.login' 'Вход в AdGuard VPN выполнен' success
+  else
+    record_user_event 'auth.login' 'Не удалось выполнить вход в AdGuard VPN' error
+  fi
+  prune_activity
+}
+
+login_status_data() {
+  record_completed_login
+  running=false
+  login_is_running && running=true
+  url="$(login_url_from_output)"
+  expires="$(sed -n 's/.*available for \([0-9][0-9]*\) seconds.*/\1/p' "$LOGIN_OUTPUT_FILE" 2>/dev/null | sed -n '1p')"
+  exit_code=null
+  [ -f "$LOGIN_EXIT_FILE" ] && exit_code="$(cat "$LOGIN_EXIT_FILE" 2>/dev/null)"
+  case "$exit_code" in ''|*[!0-9]*) exit_code=null ;; esac
+  jq -cn --arg url "$url" --argjson running "$running" --argjson exit_code "$exit_code" --arg expires "$expires" '{login_url:(if $url == "" then null else $url end),running:$running,exit_code:$exit_code,expires_seconds:(if $expires == "" then null else ($expires|tonumber) end)}'
+}
+
+start_login() {
+  mkdir -p "$STATE_DIR" || return 1
+  if login_is_running; then
+    login_status_data
+    return 0
+  fi
+  rm -f "$LOGIN_OUTPUT_FILE" "$LOGIN_ERROR_FILE" "$LOGIN_EXIT_FILE" "$LOGIN_PID_FILE" "$LOGIN_STARTED_FILE" "$LOGIN_RECORDED_FILE"
+  umask 077
+  : > "$LOGIN_OUTPUT_FILE" || return 1
+  : > "$LOGIN_ERROR_FILE" || return 1
+  printf '%s\n' "$(now_ms)" > "$LOGIN_STARTED_FILE" || return 1
+  (
+    "$CLI" login >"$LOGIN_OUTPUT_FILE" 2>"$LOGIN_ERROR_FILE"
+    printf '%s\n' "$?" > "$LOGIN_EXIT_FILE"
+    record_completed_login
+  ) &
+  printf '%s\n' "$!" > "$LOGIN_PID_FILE" || return 1
+  login_status_data
+}
+
+activity_day_from_request() {
+  value="$(printf '%s' "$REQUEST_BODY" | jq -r '.date // empty')"
+  [ -n "$value" ] || value="$(date +%F 2>/dev/null)"
+  case "$value" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) printf '%s' "$value" ;; *) return 1 ;; esac
+}
+
+activity_days_data() {
+  mkdir -p "$STATE_DIR" || return 1
+  prune_activity
+  days="$(for file in "$STATE_DIR"/activity-????-??-??.jsonl; do [ -f "$file" ] && basename "$file" | sed 's/^activity-//;s/\.jsonl$//'; done | sort -r | jq -Rsc 'split("\n") | map(select(length > 0))')"
+  jq -cn --argjson days "$days" '{days:$days}' > "$DATA_FILE"
+}
+
+activity_data() {
+  day="$1"
+  file="$(activity_file_for_day "$day")"
+  [ -f "$file" ] || { printf '[]'; return; }
+  # A journal is diagnostic data and must never make the panel unusable.
+  # Validate line-by-line: jq's fromjson? can legally emit no value for a
+  # malformed line, which previously produced an empty CGI response.
+  valid_file="$(mktemp /tmp/adguard-vpn-panel-v2.activity.XXXXXX)" || { printf '[]'; return; }
+  while IFS= read -r line || [ -n "$line" ]; do
+    printf '%s\n' "$line" | jq -ce . >> "$valid_file" 2>/dev/null || true
+  done < "$file"
+  if [ -s "$valid_file" ]; then
+    jq -sc 'sort_by(.timestamp_ms)' "$valid_file" 2>/dev/null || printf '[]'
+  else
+    printf '[]'
+  fi
+  rm -f "$valid_file"
+}
+
+acquire_lock() {
+  mkdir "$LOCK_DIR" 2>/dev/null || error_json "$ACTION" OPERATION_IN_PROGRESS 'Another VPN operation is already running' 'Wait for the active operation to finish and retry.' null 0 false
+  LOCK_HELD=true
+}
+
+release_lock() {
+  [ "$LOCK_HELD" = true ] && rmdir "$LOCK_DIR" 2>/dev/null || true
+  LOCK_HELD=false
+}
+
+new_data_file() {
+  rm -f "$DATA_FILE"
+  DATA_FILE="$(mktemp /tmp/adguard-vpn-panel-v2.data.XXXXXX)" || error_json "$ACTION" INTERNAL_ERROR 'Could not prepare API response' 'Temporary response file could not be created.' null 0 false
+}
+
+status_data() {
+  run_cli status || error_json "$ACTION" INTERNAL_ERROR 'Could not start AdGuard VPN CLI' 'Temporary command files could not be created.' null 0 false
+  [ "$RUN_RC" -eq 0 ] || run_error "$ACTION"
+  cleaned="$(cat "$RUN_OUT" | strip_ansi)"
+
+  if printf '%s\n' "$cleaned" | grep -q '^VPN is disconnected'; then
+    printf '%s\n' "$cleaned" | awk '/^Warning:/ {print}' | jq -Rsc 'split("\n") | map(select(length > 0))' | \
+      jq -c --argjson last_location "$(last_location_data)" '{connected:false,location:null,last_location:$last_location.location,transport_mode:null,interface:null,warnings:.}' > "$DATA_FILE"
+    return 0
+  fi
+
+  parsed="$(printf '%s\n' "$cleaned" | awk '
+    /^Connected to / {
+      value=$0
+      sub(/^Connected to /, "", value)
+      split(value, first, " in ")
+      location=first[1]
+      split(first[2], second, " mode, running on ")
+      if (location != "" && second[1] != "" && second[2] != "") {
+        print location "\t" second[1] "\t" second[2]
+        exit
+      }
+    }')"
+
+  [ -n "$parsed" ] || error_json "$ACTION" CLI_OUTPUT_UNRECOGNIZED 'VPN status format is not recognized' "$cleaned" "$RUN_RC" "$RUN_DURATION_MS" "$RUN_TRUNCATED"
+  location="${parsed%%	*}"
+  rest="${parsed#*	}"
+  transport_mode="${rest%%	*}"
+  interface="${rest#*	}"
+  warnings="$(printf '%s\n' "$cleaned" | awk '/^Warning:/ {print}' | jq -Rsc 'split("\n") | map(select(length > 0))')"
+  jq -cn --arg location "$location" --arg transport_mode "$transport_mode" --arg interface "$interface" --argjson warnings "$warnings" \
+    '{connected:true,location:$location,last_location:$location,transport_mode:$transport_mode,interface:$interface,warnings:$warnings}' > "$DATA_FILE"
+}
+
+locations_data() {
+  run_cli list-locations || error_json "$ACTION" INTERNAL_ERROR 'Could not start AdGuard VPN CLI' 'Temporary command files could not be created.' null 0 false
+  [ "$RUN_RC" -eq 0 ] || run_error "$ACTION"
+  cleaned="$(cat "$RUN_OUT" | strip_ansi)"
+  # Entware jq is compiled without Oniguruma, so capture()/test() are not
+  # available. BusyBox awk parses the padded CLI table; jq only serializes
+  # the already-separated fields into JSON.
+  locations_tsv="$(printf '%s\n' "$cleaned" | awk '
+    function trim(value) {
+      sub(/^[[:space:]]+/, "", value)
+      sub(/[[:space:]]+$/, "", value)
+      return value
+    }
+    /^[A-Z][A-Z][[:space:]][[:space:]]/ {
+      iso=$1
+      rest=$0
+      sub(/^[^[:space:]]+[[:space:]]+/, "", rest)
+      if (!match(rest, /[[:space:]]+[0-9]+[[:space:]]*$/)) next
+      ping=trim(substr(rest, RSTART, RLENGTH))
+      rest=substr(rest, 1, RSTART - 1)
+      if (!match(rest, /[[:space:]][[:space:]]+/)) next
+      country=trim(substr(rest, 1, RSTART - 1))
+      city=trim(substr(rest, RSTART + RLENGTH))
+      if (iso != "" && country != "" && city != "" && ping != "") {
+        print iso "\t" country "\t" city "\t" ping
+      }
+    }')"
+  locations="$(printf '%s\n' "$locations_tsv" | jq -Rsc '
+    split("\n")
+    | map(select(length > 0) | split("\t") | select(length == 4)
+      | {location_key:(.[0] + "|" + .[1] + "|" + .[2]), iso:.[0], country:.[1], city:.[2], ping_ms:(.[3] | tonumber), connect_target:.[2]})')"
+  count="$(printf '%s' "$locations" | jq 'length')"
+  [ "$count" -gt 0 ] || error_json "$ACTION" CLI_OUTPUT_UNRECOGNIZED 'Locations format is not recognized' "$cleaned" "$RUN_RC" "$RUN_DURATION_MS" "$RUN_TRUNCATED"
+  jq -cn --argjson locations "$locations" '{locations:$locations}' > "$DATA_FILE"
+}
+
+mode_data() {
+  run_cli site-exclusions mode || error_json "$ACTION" INTERNAL_ERROR 'Could not start AdGuard VPN CLI' 'Temporary command files could not be created.' null 0 false
+  [ "$RUN_RC" -eq 0 ] || run_error "$ACTION"
+  mode="$(cat "$RUN_OUT" | strip_ansi | sed -n 's/^Current exclusion mode is \(.*\)$/\1/p' | tr 'A-Z' 'a-z' | sed -n '1p')"
+  case "$mode" in
+    general|selective) jq -cn --arg value "$mode" '{value:$value}' > "$DATA_FILE" ;;
+    *) error_json "$ACTION" CLI_OUTPUT_UNRECOGNIZED 'Exclusion mode format is not recognized' "$(cat "$RUN_OUT")" "$RUN_RC" "$RUN_DURATION_MS" "$RUN_TRUNCATED" ;;
+  esac
+}
+
+health_data() {
+  lighttpd_pids=''
+  command -v pidof >/dev/null 2>&1 && lighttpd_pids="$(pidof lighttpd 2>/dev/null || true)"
+  [ -n "$lighttpd_pids" ] && lighttpd_running=true || lighttpd_running=false
+  [ -d "$STATE_DIR" ] && state_dir_exists=true || state_dir_exists=false
+  [ -f "$FAVORITES_FILE" ] && favorites_file_exists=true || favorites_file_exists=false
+  jq -cn \
+    --arg cli_path "$CLI" \
+    --arg jq_version "$(jq --version 2>/dev/null || true)" \
+    --arg lighttpd_pids "$lighttpd_pids" \
+    --argjson lighttpd_running "$lighttpd_running" \
+    --argjson state_dir_exists "$state_dir_exists" \
+    --argjson favorites_file_exists "$favorites_file_exists" \
+    '{cli:{available:true,path:$cli_path},jq:{available:true,version:$jq_version},timeout:{available:true},lighttpd:{running:$lighttpd_running,pids:$lighttpd_pids},storage:{state_dir_exists:$state_dir_exists,favorites_file_exists:$favorites_file_exists}}' > "$DATA_FILE"
+}
+
+favorites_data() {
+  if [ ! -f "$FAVORITES_FILE" ]; then
+    printf '[]'
+    return 0
+  fi
+  jq -ce 'if type == "array" and all(.[]; type == "string") then . else error("favorites must be string array") end' "$FAVORITES_FILE" 2>/dev/null || printf '[]'
+}
+
+settings_data() {
+  [ -f "$SETTINGS_FILE" ] && jq -ce 'if type == "object" and (.desktop|type == "object") and (.mobile|type == "object") then . else error("invalid settings") end' "$SETTINGS_FILE" 2>/dev/null || printf '%s' '{"desktop":{"panelOpacity":"0.08","bgSize":"148","bgPosX":"97","bgPosY":"40"},"mobile":{"panelOpacity":"0.12","bgSize":"162","bgPosX":"84","bgPosY":"14"},"assets":{"backgroundPath":null,"faviconPath":null}}'
+}
+
+save_json_file() {
+  target="$1" content="$2"; mkdir -p "$STATE_DIR" || return 1
+  temp="$(mktemp "$STATE_DIR/state.XXXXXX")" || return 1
+  printf '%s' "$content" > "$temp" && chmod 600 "$temp" && mv "$temp" "$target" || { rm -f "$temp"; return 1; }
+}
+
+last_location_data() { [ -f "$LAST_LOCATION_FILE" ] && jq -ce 'if type == "object" and ((.location|type == "string") or .location == null) then . else error("invalid last location") end' "$LAST_LOCATION_FILE" 2>/dev/null || printf '%s' '{"location":null}'; }
+save_last_location() { value="$(jq -cn --arg location "$1" '{location:$location}')" || return 1; save_json_file "$LAST_LOCATION_FILE" "$value"; }
+
+save_current_location() {
+  location="$(jq -r '.location // empty' "$DATA_FILE")"
+  [ -n "$location" ] && save_last_location "$location" || true
+}
+
+appearance_set() {
+  device="$(printf '%s' "$REQUEST_BODY" | jq -r '.device // empty')"
+  [ "$device" = desktop ] || [ "$device" = mobile ] || return 1
+  values="$(printf '%s' "$REQUEST_BODY" | jq -c '.settings // empty')"
+  printf '%s' "$values" | jq -e 'type == "object" and (.panelOpacity|tonumber? >= 0 and tonumber? <= 0.9) and (.bgSize|tonumber? >= 50 and tonumber? <= 300) and (.bgPosX|tonumber? >= 0 and tonumber? <= 100) and (.bgPosY|tonumber? >= 0 and tonumber? <= 100)' >/dev/null 2>&1 || return 1
+  updated="$(settings_data | jq -c --arg device "$device" --argjson values "$values" '.[$device]=$values')" || return 1
+  save_json_file "$SETTINGS_FILE" "$updated" || return 1
+  printf '%s' "$updated"
+}
+
+appearance_upload() {
+  type="$(printf '%s' "$REQUEST_BODY" | jq -r '.type // empty')"
+  data="$(printf '%s' "$REQUEST_BODY" | jq -r '.data // empty')"
+  case "$data" in
+    data:image/webp\;base64,*) ext=webp ;;
+    data:image/jpeg\;base64,*) ext=jpg ;;
+    data:image/png\;base64,*) ext=png ;;
+    data:image/x-icon\;base64,*) ext=ico ;;
+    *) return 1 ;;
+  esac
+  case "$type" in
+    background)
+      case "$ext" in webp|jpg|png) ;; *) return 1 ;; esac
+      target="/opt/share/www/vpn-panel/assets/anime-poster.webp"
+      max=2097152
+      ;;
+    favicon)
+      case "$ext" in ico|png) ;; *) return 1 ;; esac
+      target="/opt/share/www/vpn-panel/favicon.ico"
+      max=102400
+      ;;
+    *) return 1;;
+  esac
+  temp="$(mktemp /tmp/adguard-vpn-panel-v2.upload.XXXXXX)" || return 1
+  printf '%s' "${data#*,}" | base64 -d > "$temp" 2>/dev/null || { rm -f "$temp"; return 1; }
+  size="$(wc -c < "$temp")"; [ "$size" -le "$max" ] || { rm -f "$temp"; return 1; }
+  mv "$temp" "$target" || return 1
+  settings_data
+}
+
+save_favorites() {
+  content="$1"
+  mkdir -p "$STATE_DIR" || return 1
+  temp="$(mktemp "$STATE_DIR/favorites.XXXXXX")" || return 1
+  printf '%s' "$content" > "$temp" || { rm -f "$temp"; return 1; }
+  chmod 600 "$temp" || { rm -f "$temp"; return 1; }
+  mv "$temp" "$FAVORITES_FILE"
+}
+
+location_key_from_request() {
+  printf '%s' "$REQUEST_BODY" | jq -r '.location_key // empty'
+}
+
+require_prerequisites
+read_request
+
+case "$ACTION" in
+  vpn.status.get)
+    new_data_file
+    status_data
+    ok_json "$ACTION" "$(cat "$DATA_FILE")"
+    ;;
+  locations.list)
+    new_data_file
+    locations_data
+    ok_json "$ACTION" "$(cat "$DATA_FILE")"
+    ;;
+  exclusions.mode.get)
+    new_data_file
+    mode_data
+    ok_json "$ACTION" "$(cat "$DATA_FILE")"
+    ;;
+  panel.health.get)
+    new_data_file
+    health_data
+    ok_json "$ACTION" "$(cat "$DATA_FILE")"
+    ;;
+  auth.login.start)
+    login="$(start_login)" || error_json "$ACTION" LOGIN_START_FAILED 'Could not start AdGuard VPN login' 'The login process could not be started.' null 0 false
+    ok_json "$ACTION" "$login"
+    ;;
+  auth.login.status)
+    ok_json "$ACTION" "$(login_status_data)"
+    ;;
+  panel.status.refresh)
+    new_data_file
+    status_data
+    status="$(cat "$DATA_FILE")"
+    new_data_file
+    mode_data
+    mode="$(cat "$DATA_FILE")"
+    record_user_event 'status.refresh' 'Статус и режим обновлены' info
+    ok_json "$ACTION" "$(jq -cn --argjson status "$status" --argjson mode "$mode" '{status:$status,mode:$mode}')"
+    ;;
+  panel.locations.refresh)
+    new_data_file
+    locations_data
+    locations="$(cat "$DATA_FILE")"
+    record_user_event 'locations.refresh' 'Список локаций обновлён' info
+    ok_json "$ACTION" "$locations"
+    ;;
+  panel.diagnostics.run)
+    new_data_file
+    health_data
+    record_user_event 'diagnostics.run' 'Диагностика завершена' success
+    ok_json "$ACTION" "$(cat "$DATA_FILE")"
+    ;;
+  appearance.get)
+    ok_json "$ACTION" "$(jq -cn --argjson settings "$(settings_data)" '{settings:$settings}')"
+    ;;
+  appearance.set)
+    updated="$(appearance_set)" || error_json "$ACTION" INVALID_APPEARANCE 'Invalid appearance settings' 'Use a supported device and values within the panel ranges.' null 0 false
+    record_user_event 'appearance.save' 'Оформление сохранено' success
+    ok_json "$ACTION" "$(jq -cn --argjson settings "$updated" '{settings:$settings}')"
+    ;;
+  appearance.upload)
+    updated="$(appearance_upload)" || error_json "$ACTION" INVALID_ASSET 'Invalid image upload' 'Use an allowed image type and size.' null 0 false
+    upload_type="$(printf '%s' "$REQUEST_BODY" | jq -r '.type')"
+    [ "$upload_type" = background ] && record_user_event 'appearance.background' 'Фон обновлён' success || record_user_event 'appearance.favicon' 'Favicon обновлён' success
+    ok_json "$ACTION" "$(jq -cn --argjson settings "$updated" '{uploaded:true,settings:$settings}')"
+    ;;
+  last-location.get)
+    ok_json "$ACTION" "$(last_location_data)"
+    ;;
+  activity.list)
+    day="$(activity_day_from_request)" || error_json "$ACTION" INVALID_DATE 'Invalid journal date' 'Use YYYY-MM-DD.' null 0 false
+    ok_json "$ACTION" "$(jq -cn --arg day "$day" --argjson entries "$(activity_data "$day")" '{day:$day,entries:$entries}')"
+    ;;
+  activity.days)
+    new_data_file
+    activity_days_data || error_json "$ACTION" STORAGE_ERROR 'Could not read activity journal' 'The panel storage is unavailable.' null 0 false
+    ok_json "$ACTION" "$(cat "$DATA_FILE")"
+    ;;
+  exclusions.mode.set)
+    mode="$(printf '%s' "$REQUEST_BODY" | jq -r '.mode // empty')"
+    case "$mode" in general|selective) ;; *) error_json "$ACTION" INVALID_MODE 'Invalid exclusion mode' 'Use general or selective.' null 0 false ;; esac
+    acquire_lock
+    run_cli site-exclusions mode "$mode" || error_json "$ACTION" INTERNAL_ERROR 'Could not start AdGuard VPN CLI' 'Temporary command files could not be created.' null 0 false
+    release_lock
+    [ "$RUN_RC" -eq 0 ] || run_error "$ACTION"
+    new_data_file
+    mode_data
+    case "$mode" in general) record_user_event 'mode.set' 'Режим переключён: General' success ;; selective) record_user_event 'mode.set' 'Режим переключён: Selective' success ;; esac
+    ok_json "$ACTION" "$(cat "$DATA_FILE")"
+    ;;
+  vpn.connect.last|vpn.connect.fastest|vpn.disconnect)
+    acquire_lock
+    case "$ACTION" in
+      vpn.connect.last) run_cli connect ;;
+      vpn.connect.fastest) run_cli connect --fastest ;;
+      vpn.disconnect) run_cli disconnect ;;
+    esac
+    release_lock
+    [ "$RUN_RC" -eq 0 ] || run_error "$ACTION"
+    new_data_file
+    status_data
+    case "$ACTION" in vpn.connect.last|vpn.connect.fastest) save_current_location;; esac
+    case "$ACTION" in
+      vpn.disconnect) record_user_event 'vpn.disconnect' 'VPN отключён' success ;;
+      *) location="$(jq -r '.location // "VPN"' "$DATA_FILE")"; record_user_event 'vpn.connect' 'Подключено' success "$location" ;;
+    esac
+    ok_json "$ACTION" "$(cat "$DATA_FILE")"
+    ;;
+  vpn.connect.location)
+    key="$(location_key_from_request)"
+    [ -n "$key" ] && [ "${#key}" -le 512 ] || error_json "$ACTION" INVALID_LOCATION 'Location is required' 'Pass a location_key returned by locations.list.' null 0 false
+    new_data_file
+    locations_data
+    location_data="$(cat "$DATA_FILE")"
+    location_list="$(printf '%s' "$location_data" | jq '.locations')"
+    selected="$(printf '%s' "$location_list" | jq -c --arg key "$key" '[.[] | select(.location_key == $key)]')"
+    selected_count="$(printf '%s' "$selected" | jq 'length')"
+    [ "$selected_count" -eq 1 ] || error_json "$ACTION" LOCATION_NOT_FOUND 'Location is unavailable' 'Reload the locations list and choose a location again.' null 0 false
+    target="$(printf '%s' "$selected" | jq -r '.[0].connect_target')"
+    same_target_count="$(printf '%s' "$location_list" | jq --arg target "$target" '[.[] | select(.connect_target == $target)] | length')"
+    [ "$same_target_count" -eq 1 ] || error_json "$ACTION" LOCATION_AMBIGUOUS 'Location cannot be selected safely' 'The CLI target is not unique. Choose another location.' null 0 false
+    acquire_lock
+    run_cli connect --location "$target"
+    release_lock
+    [ "$RUN_RC" -eq 0 ] || run_error "$ACTION"
+    new_data_file
+    status_data
+    save_current_location
+    location="$(jq -r '.location // "VPN"' "$DATA_FILE")"
+    record_user_event 'vpn.connect' 'Подключено' success "$location"
+    ok_json "$ACTION" "$(cat "$DATA_FILE")"
+    ;;
+  favorites.list)
+    ok_json "$ACTION" "$(jq -cn --argjson favorites "$(favorites_data)" '{favorites:$favorites}')"
+    ;;
+  favorites.add|favorites.remove)
+    key="$(location_key_from_request)"
+    [ -n "$key" ] && [ "${#key}" -le 512 ] || error_json "$ACTION" INVALID_LOCATION 'Location is required' 'Pass a location_key returned by locations.list.' null 0 false
+    acquire_lock
+    current="$(favorites_data)"
+    case "$ACTION" in
+      favorites.add) updated="$(printf '%s' "$current" | jq -c --arg key "$key" 'if index($key) then . else . + [$key] end')" ;;
+      favorites.remove) updated="$(printf '%s' "$current" | jq -c --arg key "$key" 'map(select(. != $key))')" ;;
+    esac
+    save_favorites "$updated" || { release_lock; error_json "$ACTION" STORAGE_ERROR 'Could not save favorites' 'The panel storage is unavailable.' null 0 false; }
+    release_lock
+    favorite_city="${key##*|}"
+    case "$ACTION" in favorites.add) record_user_event 'favorites.add' 'Добавлено в избранное' success "$favorite_city" ;; favorites.remove) record_user_event 'favorites.remove' 'Удалено из избранного' info "$favorite_city" ;; esac
+    ok_json "$ACTION" "$(jq -cn --argjson favorites "$updated" '{favorites:$favorites}')"
+    ;;
+  *)
+    error_json "$ACTION" INVALID_ACTION 'Unsupported action' 'The requested action is not part of Panel v2.' null 0 false
+    ;;
+esac

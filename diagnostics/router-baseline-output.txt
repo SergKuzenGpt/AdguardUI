@@ -1,0 +1,132 @@
+[K
+===== Timestamp and system =====
+Tue Aug 18 20:52:30 MSK 2026
+Linux Keenetic 4.9-ndm-5 #0 SMP Mon Oct 14 14:35:46 2024 mips GNU/Linux
+BusyBox v1.37.0 (2025-06-01 14:50:09 UTC) multi-call binary.
+
+===== Resources =====
+Filesystem                Size      Used Available Use% Mounted on
+/dev/ubi0_0             139.0M     41.7M     92.5M  31% /storage
+tmpfs                   251.0M    212.0K    250.8M   0% /tmp
+              total        used        free      shared  buff/cache   available
+Mem:         514044       85056      252308         252      176680      398576
+Swap:             0           0           0
+core file size (blocks)         (-c) 0
+data seg size (kb)              (-d) unlimited
+scheduling priority             (-e) 0
+file size (blocks)              (-f) unlimited
+pending signals                 (-i) 4014
+max locked memory (kb)          (-l) 64
+max memory size (kb)            (-m) unlimited
+open files                      (-n) 1024
+POSIX message queues (bytes)    (-q) 819200
+real-time priority              (-r) 0
+stack size (kb)                 (-s) 8192
+cpu time (seconds)              (-t) unlimited
+max user processes              (-u) 4014
+virtual memory (kb)             (-v) unlimited
+file locks                      (-x) unlimited
+
+===== Available tools =====
+jq           NOT FOUND
+timeout      NOT FOUND
+flock        NOT FOUND
+logger       /opt/bin/logger
+sha256sum    /opt/bin/sha256sum
+awk          /opt/bin/awk
+sed          /opt/bin/sed
+grep         /opt/bin/grep
+logread      NOT FOUND
+dmesg        /opt/bin/dmesg
+ps           /opt/bin/ps
+pidof        /opt/bin/pidof
+wget         /opt/bin/wget
+
+===== Entware packages =====
+busybox - 1.37.0-4
+lighttpd - 1.4.79-1
+lighttpd-mod-cgi - 1.4.79-1
+
+===== AdGuard VPN CLI =====
+
+$ /opt/bin/adguardvpn-cli --version
+AdGuard VPN CLI v1.7.12
+[exit=0]
+
+$ /opt/bin/adguardvpn-cli status
+Connected to [1mBELGRADE[0m in [1mTUN[0m mode, running on [1mtun0[0m
+Warning: System DNS could not be configured. DNS queries may bypass the VPN tunnel
+DNS configuration is saved to /opt/home/admin/.local/share/adguardvpn-cli/resolv.conf. You can apply it manually by specifying this file as a source for your resolv.conf management software, or by directly linking it to /etc/resolv.conf if your system does not have resolv.conf management
+You can disconnect by running `/opt/bin/adguardvpn-cli disconnect`
+[exit=0]
+
+$ /opt/bin/adguardvpn-cli site-exclusions mode
+Current exclusion mode is [1mGENERAL[0m
+[exit=0]
+
+$ /opt/bin/adguardvpn-cli list-locations | sed -n 1,25p
+[1mISO   COUNTRY              CITY                           PING ESTIMATE
+[0mLT    Lithuania            Vilnius                        12        
+UA    Ukraine              Kyiv                           17        
+LV    Latvia               Riga                           19        
+PL    Poland               Warsaw                         23        
+MD    Moldova              Chi╚Щin─Гu                       23        
+EE    Estonia              Tallinn                        27        
+FI    Finland              Helsinki                       29        
+RO    Romania              Bucharest                      31        
+HU    Hungary              Budapest                       33        
+SK    Slovakia             Bratislava                     36        
+DK    Denmark              Copenhagen                     37        
+SE    Sweden               Stockholm                      37        
+TR    Turkey               Istanbul                       39        
+AT    Austria              Vienna                         40        
+BG    Bulgaria             Sofia                          40        
+DE    Germany              Berlin                         41        
+CZ    Czechia              Prague                         42        
+NO    Norway               Oslo                           43        
+RU    Russia               Moscow (Virtual)               43        
+RS    Serbia               Belgrade                       44        
+HR    Croatia              Zagreb                         46        
+CH    Switzerland          Zurich                         54        
+LU    Luxembourg           Luxembourg                     55        
+IT    Italy                Milan                          56        
+[pipeline exit may reflect sed rather than adguardvpn-cli]
+
+===== Lighttpd and authentication capability =====
+
+$ /opt/sbin/lighttpd -v
+lighttpd/1.4.79 (ssl) - a light and fast webserver
+[exit=0]
+
+$ /opt/sbin/lighttpd -tt -f /opt/etc/lighttpd/lighttpd.conf
+[exit=0]
+$ grep relevant directives from lighttpd.conf
+server.bind = "192.168.7.7"
+server.port = 8088
+server.document-root = "/opt/share/www"
+server.modules = (
+cgi.assign = (
+
+===== Panel files and service state =====
+drwxr-xr-x    4 root     root           296 Mar 24 21:42 /opt/share/www
+drwxr-xr-x    2 root     root           224 Mar 24 21:43 /opt/share/www/cgi-bin
+drwxr-xr-x    3 root     root           504 Mar 26 17:26 /opt/share/www/vpn-panel
+drwxr-xr-x    6 root     root           592 May  3 19:10 /opt/var
+-rwxr-xr-x    1 root     root         16551 May  3 19:48 /opt/share/www/cgi-bin/vpn.cgi
+-rw-r--r--    1 root     root            62 Aug  9 11:39 /opt/var/vpn-panel-favorites.json
+-rwxr-xr-x    1 root     root           215 Jun  1  2025 /opt/etc/init.d/S80lighttpd
+-rwxr-xr-x    1 root     root           950 May 24  2025 /opt/etc/init.d/rc.unslung
+
+$ /opt/etc/init.d/S80lighttpd status
+[1;37m Checking lighttpd... [m            [1;32m alive. [m
+[exit=0]
+2515
+
+===== Recent system log =====
+logread: NOT FOUND
+
+===== Completed =====
+No configuration or service state was changed by this script.
+/opt/bin/sh: 
+: not found
+[K

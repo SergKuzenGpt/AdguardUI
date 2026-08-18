@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AdGuard VPN Panel</title>
+  <link id="favicon" rel="icon" href="/vpn-panel/favicon.ico" sizes="any">
+  <script>try{const cb=Date.now(),r=document.documentElement,s=JSON.parse(localStorage.getItem('adguardVpnPanelV2Appearance')),d=innerWidth<=640?s?.mobile:s?.desktop;r.style.setProperty('--poster-url',`url("/vpn-panel/assets/anime-poster.webp?v=${cb}")`);document.querySelector('#favicon').href=`/vpn-panel/favicon.ico?v=${cb}`;if(d){r.style.setProperty('--panel-opacity',d.panelOpacity);r.style.setProperty('--bg-size',d.bgSize+'%');r.style.setProperty('--bg-pos-x',d.bgPosX+'%');r.style.setProperty('--bg-pos-y',d.bgPosY+'%')}}catch(e){}</script>
+  <link rel="stylesheet" href="/vpn-panel/style.css">
+</head>
+<body>
+  <div class="app">
+    <div class="app-header"><h1>AdGuard VPN Panel</h1><div class="header-actions"><button id="btnLogin" class="small-btn">Войти</button><button id="btnDiagnostics" class="small-btn">Диагностика</button></div></div>
+
+    <section class="panel">
+      <div class="panel-title">Состояние</div>
+      <div class="status-line"><span class="label">Статус:</span><span id="statusBadge" class="status-badge status-offline">—</span></div>
+      <div class="status-line" id="locationRow"><span id="locationLabel" class="label">Текущая локация:</span><span id="locationBadge" class="location-badge">—</span></div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-title">Управление VPN</div>
+      <div class="actions">
+        <button id="btnRefreshStatus">Статус</button>
+        <button id="btnConnectLast">Подключить</button>
+        <button id="btnFastest">⚡ McQueen</button>
+        <button id="btnDisconnect" class="danger">Отключить</button>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-title">Режим исключений</div>
+      <div class="status-line"><span class="label">Текущий режим:</span><span id="modeText">—</span></div>
+      <div class="actions"><button id="btnModeGeneral">General</button><button id="btnModeSelective">Selective</button></div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-title">Последние действия</div>
+      <ul id="recentPreview" class="recent-actions"><li class="recent-empty">Действий пока нет</li></ul>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header"><div class="panel-title no-margin">Локации</div><button id="btnRefreshLocations" class="small-btn">Обновить список</button></div>
+      <div class="search-row"><input id="filterInput" type="text" placeholder="Поиск по стране / городу" autocomplete="off"><button id="btnClearFilter" class="search-clear-btn hidden" type="button" aria-label="Очистить поиск" title="Очистить поиск">✕</button></div>
+      <div class="table-wrap"><table><thead><tr><th class="col-country">Страна</th><th class="col-city">Город</th><th class="col-ping">Ping</th><th class="col-fav">★</th><th class="col-action"></th></tr></thead><tbody id="locationsBody"><tr><td colspan="5">Загрузка...</td></tr></tbody></table></div>
+    </section>
+    <section class="panel">
+      <div class="panel-title">Оформление</div>
+      <div class="settings-grid"><label>Прозрачность<input id="rangeOpacity" type="range" min="0" max="0.9" step="0.01"></label><label>Масштаб фона<input id="rangeBgSize" type="range" min="50" max="300" step="1"></label><label>Позиция X<input id="rangeBgX" type="range" min="0" max="100" step="1"></label><label>Позиция Y<input id="rangeBgY" type="range" min="0" max="100" step="1"></label></div>
+      <p><label>Фон <input id="inputFilePoster" type="file" accept="image/webp,image/jpeg,image/png"></label> <button id="btnUploadPoster" class="small-btn">Загрузить</button></p>
+      <p><label>Favicon <input id="inputFileFavicon" type="file" accept="image/x-icon,image/png"></label> <button id="btnUploadFavicon" class="small-btn">Загрузить</button></p>
+      <button id="btnSaveAppearance" class="active-mode">Сохранить настройки отображения</button>
+    </section>
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <div id="diagnosticsModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="diagnosticsTitle">
+      <div class="modal-backdrop" data-close-diagnostics></div>
+      <section class="modal-content">
+        <div class="panel-header"><div id="diagnosticsTitle" class="panel-title no-margin">Диагностика</div><button id="btnCloseDiagnostics" class="small-btn">Закрыть</button></div>
+        <div class="panel-header"><div class="panel-title no-margin">Готовность панели</div><button id="btnRefreshHealth" class="small-btn">Проверить</button></div>
+        <div id="healthStatus" class="health-status">Проверка ещё не запускалась.</div>
+        <div class="panel-header journal-header"><div class="panel-title no-margin">Журнал CLI</div><div class="journal-actions"><select id="activityDay" class="activity-day" aria-label="Дата журнала"></select><button id="btnDownloadActivity" class="small-btn">Скачать</button></div></div>
+        <ul id="recentActions" class="recent-actions"><li class="recent-empty">Действий пока нет</li></ul>
+      </section>
+    </div>
+    <div id="loginModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="loginTitle">
+      <div class="modal-backdrop" data-close-login></div>
+      <section class="modal-content login-content">
+        <div class="panel-header"><div id="loginTitle" class="panel-title no-margin">Вход в AdGuard VPN</div><button id="btnCloseLogin" class="small-btn">Закрыть</button></div>
+        <p id="loginHint" class="login-hint">Получаем ссылку для входа…</p>
+        <a id="loginLink" class="login-link hidden" target="_blank" rel="noopener noreferrer">Открыть страницу входа</a>
+        <p id="loginExpires" class="login-expires"></p>
+      </section>
+    </div>
+  </div>
+  <script src="/vpn-panel/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AdGuard VPN Panel</title>
+  <link rel="icon" id="favicon" href="/vpn-panel/favicon.ico" sizes="any">
+  <link rel="stylesheet" href="/vpn-panel/style.css?v=20">
+  <script>
+    // Моментально применяем настройки и сбрасываем кэш картинок
+    try {
+      const cb = new Date().getTime(); 
+      const root = document.documentElement;
+      
+      // Заставляем браузер всегда грузить свежий фон и иконку
+      root.style.setProperty('--poster-url', 'url("/vpn-panel/assets/anime-poster.webp?v=' + cb + '")');
+      const fav = document.getElementById('favicon');
+      if (fav) fav.href = '/vpn-panel/favicon.ico?v=' + cb;
+      
+      const allSettings = JSON.parse(localStorage.getItem('vpnPanelSettings'));
+      if (allSettings) {
+        const isMobile = window.innerWidth <= 640;
+        // Понимает и старый плоский формат, и новый разделенный
+        const s = allSettings.desktop ? (isMobile ? allSettings.mobile : allSettings.desktop) : allSettings;
+        
+        if (s && s.panelOpacity !== undefined) {
+          root.style.setProperty('--panel-opacity', s.panelOpacity);
+          root.style.setProperty('--bg-size', s.bgSize + '%');
+          root.style.setProperty('--bg-pos-x', s.bgPosX + '%');
+          root.style.setProperty('--bg-pos-y', s.bgPosY + '%');
+        }
+      }
+    } catch (e) {}
+  </script>
+</head>
+<body>
+  <div class="app">
+    <h1>AdGuard VPN Panel</h1>
+
+    <section class="panel">
+      <div class="panel-title">Состояние</div>
+      <div class="status-line">
+        <span class="label">Статус:</span>
+        <span id="statusBadge" class="status-badge status-offline">—</span>
+      </div>
+      <div class="status-line" id="locationRow">
+        <span class="label">Текущая локация:</span>
+        <span id="locationBadge" class="location-badge">—</span>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-title">Управление VPN</div>
+      <div class="actions">
+        <button id="btnRefreshStatus">Статус</button>
+        <button id="btnConnectLast">Подключить</button>
+        <button id="btnFastest">⚡ McQueen</button>
+        <button id="btnDisconnect" class="danger">Отключить</button>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-title">Режим исключений</div>
+      <div class="status-line">
+        <span class="label">Текущий режим:</span>
+        <span id="modeText">—</span>
+      </div>
+      <div class="actions">
+        <button id="btnModeGeneral">General</button>
+        <button id="btnModeSelective">Selective</button>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-title">Последние действия</div>
+      <ul id="recentActions" class="recent-actions">
+        <li class="recent-empty">Действий пока нет</li>
+      </ul>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <div class="panel-title no-margin">Локации</div>
+        <button id="btnRefreshLocations" class="small-btn">Обновить список</button>
+      </div>
+      <div class="search-row">
+        <input id="filterInput" type="text" placeholder="Поиск по стране / городу">
+        <button id="btnClearFilter" class="search-clear-btn hidden" type="button" aria-label="Очистить поиск" title="Очистить поиск">✕</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th class="col-country">Страна</th>
+              <th class="col-city">Город</th>
+              <th class="col-ping">Ping</th>
+              <th class="col-fav">★</th>
+              <th class="col-action"></th>
+            </tr>
+          </thead>
+          <tbody id="locationsBody">
+            <tr>
+              <td colspan="5">Загрузка...</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-title">Оформление</div>
+      
+      <div class="settings-grid">
+        <div class="setting-item">
+          <label>Прозрачность панелей</label>
+          <input type="range" id="rangeOpacity" min="0" max="0.9" step="0.01" value="0.08">
+        </div>
+        <div class="setting-item">
+          <label>Масштаб фона (%)</label>
+          <input type="range" id="rangeBgSize" min="50" max="300" step="1" value="148">
+        </div>
+        <div class="setting-item">
+          <label>Позиция X (%)</label>
+          <input type="range" id="rangeBgX" min="0" max="100" step="1" value="97">
+        </div>
+        <div class="setting-item">
+          <label>Позиция Y (%)</label>
+          <input type="range" id="rangeBgY" min="0" max="100" step="1" value="40">
+        </div>
+      </div>
+
+      <div style="margin-top:20px; border-top:1px solid rgba(255,255,255,0.1); padding-top:15px;">
+        <div class="setting-item" style="margin-bottom:15px;">
+          <label>Фон панели (webp/jpg/png)</label>
+          <div style="display:flex;gap:8px;">
+            <input type="file" id="inputFilePoster" accept="image/webp, image/jpeg, image/png">
+            <button id="btnUploadPoster" class="small-btn" style="min-height:38px;">Загрузить</button>
+          </div>
+        </div>
+        <div class="setting-item">
+          <label>Иконка вкладки (ico/png)</label>
+          <div style="display:flex;gap:8px;">
+            <input type="file" id="inputFileFavicon" accept="image/x-icon, image/png">
+            <button id="btnUploadFavicon" class="small-btn" style="min-height:38px;">Загрузить</button>
+          </div>
+        </div>
+      </div>
+      
+      <div style="margin-top:20px;">
+        <button id="btnSaveSettings" style="width:100%;" class="active-mode">Сохранить настройки отображения</button>
+      </div>
+    </section>
+
+    <div id="toast" class="toast hidden"></div>
+  </div>
+
+  <script src="/vpn-panel/app.js?v=20"></script>
+</body>
+</html>
