@@ -71,7 +71,8 @@ async function api(action, payload = {}) {
   return result.data;
 }
 function activeAppearanceDevice() { return window.innerWidth <= 640 ? 'mobile' : 'desktop'; }
-function applyAppearance(settings, populateControls = true) {
+let renderedAppearanceDevice = activeAppearanceDevice();
+function applyAppearance(settings, populateControls = true, refreshAssets = false) {
   if (!settings) return;
   state.appearance = settings;
   localStorage.setItem('adguardVpnPanelV2Appearance', JSON.stringify(settings));
@@ -82,8 +83,10 @@ function applyAppearance(settings, populateControls = true) {
   root.style.setProperty('--bg-size', `${current.bgSize}%`);
   root.style.setProperty('--bg-pos-x', `${current.bgPosX}%`);
   root.style.setProperty('--bg-pos-y', `${current.bgPosY}%`);
-  root.style.setProperty('--poster-url', `url("/vpn-panel/assets/anime-poster.webp?v=${Date.now()}")`);
-  q('favicon').href = `/vpn-panel/favicon.ico?v=${Date.now()}`;
+  if (refreshAssets) {
+    root.style.setProperty('--poster-url', `url("/vpn-panel/assets/anime-poster.webp?v=${Date.now()}")`);
+    q('favicon').href = `/vpn-panel/favicon.ico?v=${Date.now()}`;
+  }
   if (populateControls) { el.rangeOpacity.value = current.panelOpacity; el.rangeBgSize.value = current.bgSize; el.rangeBgX.value = current.bgPosX; el.rangeBgY.value = current.bgPosY; }
 }
 function appearanceFromControls() { return { panelOpacity:el.rangeOpacity.value, bgSize:el.rangeBgSize.value, bgPosX:el.rangeBgX.value, bgPosY:el.rangeBgY.value }; }
@@ -93,7 +96,7 @@ async function uploadImage(type, input, maxBytes) {
   if (file.size > maxBytes) throw new Error(`Размер файла больше ${maxBytes === 2097152 ? '2 МБ' : '100 КБ'}.`);
   const data = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => reject(new Error('Не удалось прочитать файл.')); reader.readAsDataURL(file); });
   const result = await api('appearance.upload', { type, data });
-  applyAppearance(result.settings);
+  applyAppearance(result.settings, true, true);
 }
 function renderStatus(status) {
   state.currentStatus = status || null;
@@ -200,7 +203,12 @@ el.btnSaveAppearance.addEventListener('click', () => execute('Сохранени
 }));
 el.btnUploadPoster.addEventListener('click', () => execute('Загрузка фона...', 'Фон загружен', () => uploadImage('background', el.inputFilePoster, 2097152)));
 el.btnUploadFavicon.addEventListener('click', () => execute('Загрузка иконки...', 'Иконка загружена', () => uploadImage('favicon', el.inputFileFavicon, 102400)));
-window.addEventListener('resize', () => applyAppearance(state.appearance));
+window.addEventListener('resize', () => {
+  const nextDevice = activeAppearanceDevice();
+  if (nextDevice === renderedAppearanceDevice) return;
+  renderedAppearanceDevice = nextDevice;
+  applyAppearance(state.appearance);
+});
 el.filterInput.addEventListener('input', () => { state.filter = el.filterInput.value; updateClearFilterButton(); renderLocations(); });
 el.btnClearFilter.addEventListener('click', () => { el.filterInput.value = ''; state.filter = ''; updateClearFilterButton(); renderLocations(); el.filterInput.focus(); });
 el.activityDay.addEventListener('change', () => { refreshActivity().catch((error) => showToast(error.message, 'error-toast', 3200)); });

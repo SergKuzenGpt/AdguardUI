@@ -22,8 +22,9 @@ foreach ($file in $sourceFiles.Values) {
 }
 
 $bash = Get-Command bash -ErrorAction SilentlyContinue
+$cgiSource = [IO.File]::ReadAllText($sourceFiles['cgi/vpn.cgi']).Replace("`r`n", "`n").Replace("`r", "`n")
 if ($bash) {
-  & $bash.Source -n $sourceFiles['cgi/vpn.cgi']
+  $cgiSource | & $bash.Source -n -
   if ($LASTEXITCODE -ne 0) { throw 'Local CGI syntax check failed.' }
 }
 
@@ -44,7 +45,6 @@ $remote.Add('grep -R "cgi.assign" /opt/etc/lighttpd >/dev/null 2>&1')
 
 foreach ($item in $sourceFiles.GetEnumerator()) {
   if ($item.Key -eq 'cgi/vpn.cgi') {
-    $cgiSource = [IO.File]::ReadAllText($item.Value)
     $homePattern = '(?m)^export HOME="[^\r\n"]*"\r?$'
     if (-not [regex]::IsMatch($cgiSource, $homePattern)) { throw 'Could not find the CLI home directory in vpn.cgi.' }
     $cgiPrepared = [regex]::Replace($cgiSource, $homePattern, "export HOME=`"$cliHome`"")
@@ -72,10 +72,14 @@ $remote.Add('cp "$STAGE/cgi/vpn.cgi" "$CGI_FILE"')
 $remote.Add('chmod 755 "$WEB_DIR" "$CGI_FILE"')
 $remote.Add('chmod 644 "$WEB_DIR/index.html" "$WEB_DIR/app.js" "$WEB_DIR/style.css"')
 $remote.Add('ls -1t "$BACKUP_DIR"/panel-v1-*.tgz 2>/dev/null | sed -n "1p" || true')
+$remote.Add("echo '__ADGUARD_VPN_PANEL_V1_DEPLOY_COMPLETE__'")
 
 $remoteScript = $remote -join "`n"
-$remoteScript | & ssh -T -p $SshPort "${RouterUser}@${RouterHost}" 'exe sh'
-if ($LASTEXITCODE -ne 0) { throw "Deployment failed (ssh exit code $LASTEXITCODE). Panel v2 was not targeted." }
+$sshOutput = @($remoteScript | & ssh -T -p $SshPort "${RouterUser}@${RouterHost}" 'exe sh' 2>&1)
+$sshOutput | ForEach-Object { Write-Host $_ }
+if ($LASTEXITCODE -ne 0 -or -not ($sshOutput | Where-Object { $_.ToString() -eq '__ADGUARD_VPN_PANEL_V1_DEPLOY_COMPLETE__' })) {
+  throw "Deployment failed or did not complete. Panel v2 was not targeted."
+}
 
 Write-Host '===== Panel v1 deployed ====='
 Write-Host "URL: http://${RouterHost}:8088/vpn-panel/"

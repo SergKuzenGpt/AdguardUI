@@ -151,5 +151,9 @@ echo 'Next: run 2-deploy-panel-v2.cmd or 2-deploy-panel-v2.ps1.'
 '@
 
 $remote = $remote.Replace('__ROUTER_BIND__', $RouterHost)
+# The here-string follows the local Windows line-ending convention.  Some
+# Entware /opt/bin/sh builds treat the trailing CR in `set -eu\r` as an
+# invalid option, so always send the remote script with Unix line endings.
+$remote = $remote.Replace("`r`n", "`n").Replace("`r", "`n")
 $remote | & ssh -T -p $SshPort "${RouterUser}@${RouterHost}" 'exe sh'
 if ($LASTEXITCODE -ne 0) { throw "Preparation failed (ssh exit code $LASTEXITCODE). No panel files were deployed." }
