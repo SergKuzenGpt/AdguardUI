@@ -13,6 +13,7 @@ STATE_DIR=/opt/var/adguard-vpn-panel-v2
 FAVORITES_FILE="$STATE_DIR/favorites.json"
 SETTINGS_FILE="$STATE_DIR/settings.json"
 LAST_LOCATION_FILE="$STATE_DIR/last-location.json"
+LOCATIONS_CACHE_FILE="$STATE_DIR/locations-cache.json"
 LOGIN_OUTPUT_FILE="$STATE_DIR/login.stdout"
 LOGIN_ERROR_FILE="$STATE_DIR/login.stderr"
 LOGIN_EXIT_FILE="$STATE_DIR/login.exit"
@@ -299,6 +300,13 @@ activity_days_data() {
   jq -cn --argjson days "$days" '{days:$days}' > "$DATA_FILE"
 }
 
+clear_activity() {
+  for file in "$STATE_DIR"/activity-????-??-??.jsonl; do
+    [ -f "$file" ] || continue
+    rm -f "$file" || return 1
+  done
+}
+
 activity_data() {
   day="$1"
   file="$(activity_file_for_day "$day")"
@@ -367,6 +375,14 @@ status_data() {
     '{connected:true,location:$location,last_location:$location,transport_mode:$transport_mode,interface:$interface,warnings:$warnings}' > "$DATA_FILE"
 }
 
+connect_data() {
+  cleaned="$(cat "$RUN_OUT" | strip_ansi)"
+  location="$(printf '%s\n' "$cleaned" | sed -n 's/^Successfully Connected to[[:space:]]*//p' | sed -n '1p')"
+  [ -n "$location" ] || return 1
+  jq -cn --arg location "$location" \
+    '{connected:true,location:$location,last_location:$location,transport_mode:null,interface:null,warnings:[]}' > "$DATA_FILE"
+}
+
 locations_data() {
   run_cli list-locations || error_json "$ACTION" INTERNAL_ERROR 'Could not start AdGuard VPN CLI' 'Temporary command files could not be created.' null 0 false
   [ "$RUN_RC" -eq 0 ] || run_error "$ACTION"
@@ -391,16 +407,21 @@ locations_data() {
       country=trim(substr(rest, 1, RSTART - 1))
       city=trim(substr(rest, RSTART + RLENGTH))
       if (iso != "" && country != "" && city != "" && ping != "") {
-        print iso "\t" country "\t" city "\t" ping
+        # The CLI lists virtual locations as "City (Virtual)", but accepts
+        # only the base city name as its --location argument.
+        connect_target=city
+        sub(/ \(Virtual\)$/, "", connect_target)
+        print iso "\t" country "\t" city "\t" ping "\t" connect_target
       }
     }')"
   locations="$(printf '%s\n' "$locations_tsv" | jq -Rsc '
     split("\n")
-    | map(select(length > 0) | split("\t") | select(length == 4)
-      | {location_key:(.[0] + "|" + .[1] + "|" + .[2]), iso:.[0], country:.[1], city:.[2], ping_ms:(.[3] | tonumber), connect_target:.[2]})')"
+    | map(select(length > 0) | split("\t") | select(length == 5)
+      | {location_key:(.[0] + "|" + .[1] + "|" + .[2]), iso:.[0], country:.[1], city:.[2], ping_ms:(.[3] | tonumber), connect_target:.[4]})')"
   count="$(printf '%s' "$locations" | jq 'length')"
   [ "$count" -gt 0 ] || error_json "$ACTION" CLI_OUTPUT_UNRECOGNIZED 'Locations format is not recognized' "$cleaned" "$RUN_RC" "$RUN_DURATION_MS" "$RUN_TRUNCATED"
   jq -cn --argjson locations "$locations" '{locations:$locations}' > "$DATA_FILE"
+  save_locations_cache "$(cat "$DATA_FILE")" || error_json "$ACTION" STORAGE_ERROR 'Could not cache locations' 'The panel storage is unavailable.' null 0 false
 }
 
 mode_data() {
@@ -449,6 +470,13 @@ save_json_file() {
 
 last_location_data() { [ -f "$LAST_LOCATION_FILE" ] && jq -ce 'if type == "object" and ((.location|type == "string") or .location == null) then . else error("invalid last location") end' "$LAST_LOCATION_FILE" 2>/dev/null || printf '%s' '{"location":null}'; }
 save_last_location() { value="$(jq -cn --arg location "$1" '{location:$location}')" || return 1; save_json_file "$LAST_LOCATION_FILE" "$value"; }
+
+locations_cache_data() {
+  [ -f "$LOCATIONS_CACHE_FILE" ] || return 1
+  jq -ce 'if type == "object" and (.locations | type == "array") and all(.locations[]; type == "object" and (.location_key | type == "string") and (.connect_target | type == "string")) then . else error("invalid locations cache") end' "$LOCATIONS_CACHE_FILE" 2>/dev/null
+}
+
+save_locations_cache() { save_json_file "$LOCATIONS_CACHE_FILE" "$1"; }
 
 save_current_location() {
   location="$(jq -r '.location // empty' "$DATA_FILE")"
@@ -588,6 +616,10 @@ case "$ACTION" in
     activity_days_data || error_json "$ACTION" STORAGE_ERROR 'Could not read activity journal' 'The panel storage is unavailable.' null 0 false
     ok_json "$ACTION" "$(cat "$DATA_FILE")"
     ;;
+  activity.clear)
+    clear_activity || error_json "$ACTION" STORAGE_ERROR 'Could not clear activity journal' 'The panel storage is unavailable.' null 0 false
+    ok_json "$ACTION" '{"cleared":true}'
+    ;;
   exclusions.mode.set)
     mode="$(printf '%s' "$REQUEST_BODY" | jq -r '.mode // empty')"
     case "$mode" in general|selective) ;; *) error_json "$ACTION" INVALID_MODE 'Invalid exclusion mode' 'Use general or selective.' null 0 false ;; esac
@@ -595,10 +627,15 @@ case "$ACTION" in
     run_cli site-exclusions mode "$mode" || error_json "$ACTION" INTERNAL_ERROR 'Could not start AdGuard VPN CLI' 'Temporary command files could not be created.' null 0 false
     release_lock
     [ "$RUN_RC" -eq 0 ] || run_error "$ACTION"
-    new_data_file
-    mode_data
-    case "$mode" in general) record_user_event 'mode.set' 'Режим переключён: General' success ;; selective) record_user_event 'mode.set' 'Режим переключён: Selective' success ;; esac
-    ok_json "$ACTION" "$(cat "$DATA_FILE")"
+    if cat "$RUN_OUT" | strip_ansi | grep -qi 'already[[:space:]].*\(set\|selected\)'; then
+      outcome=already_selected
+      case "$mode" in general) label='Режим уже выбран: General' ;; selective) label='Режим уже выбран: Selective' ;; esac
+    else
+      outcome=changed
+      case "$mode" in general) label='Режим переключён: General' ;; selective) label='Режим переключён: Selective' ;; esac
+    fi
+    record_user_event 'mode.set' "$label" success
+    ok_json "$ACTION" "$(jq -cn --arg value "$mode" --arg outcome "$outcome" '{value:$value,outcome:$outcome}')"
     ;;
   vpn.connect.last|vpn.connect.fastest|vpn.disconnect)
     acquire_lock
@@ -610,7 +647,10 @@ case "$ACTION" in
     release_lock
     [ "$RUN_RC" -eq 0 ] || run_error "$ACTION"
     new_data_file
-    status_data
+    case "$ACTION" in
+      vpn.disconnect) status_data ;;
+      *) connect_data || error_json "$ACTION" CLI_OUTPUT_UNRECOGNIZED 'VPN connect format is not recognized' "$(cat "$RUN_OUT" | strip_ansi)" "$RUN_RC" "$RUN_DURATION_MS" "$RUN_TRUNCATED" ;;
+    esac
     case "$ACTION" in vpn.connect.last|vpn.connect.fastest) save_current_location;; esac
     case "$ACTION" in
       vpn.disconnect) record_user_event 'vpn.disconnect' 'VPN отключён' success ;;
@@ -621,12 +661,20 @@ case "$ACTION" in
   vpn.connect.location)
     key="$(location_key_from_request)"
     [ -n "$key" ] && [ "${#key}" -le 512 ] || error_json "$ACTION" INVALID_LOCATION 'Location is required' 'Pass a location_key returned by locations.list.' null 0 false
-    new_data_file
-    locations_data
-    location_data="$(cat "$DATA_FILE")"
-    location_list="$(printf '%s' "$location_data" | jq '.locations')"
-    selected="$(printf '%s' "$location_list" | jq -c --arg key "$key" '[.[] | select(.location_key == $key)]')"
+    locations_refreshed=false
+    location_data="$(locations_cache_data 2>/dev/null || true)"
+    selected='[]'
+    [ -n "$location_data" ] && selected="$(printf '%s' "$location_data" | jq -c --arg key "$key" '[.locations[] | select(.location_key == $key)]')"
     selected_count="$(printf '%s' "$selected" | jq 'length')"
+    if [ "$selected_count" -ne 1 ]; then
+      new_data_file
+      locations_data
+      location_data="$(cat "$DATA_FILE")"
+      locations_refreshed=true
+      selected="$(printf '%s' "$location_data" | jq -c --arg key "$key" '[.locations[] | select(.location_key == $key)]')"
+      selected_count="$(printf '%s' "$selected" | jq 'length')"
+    fi
+    location_list="$(printf '%s' "$location_data" | jq '.locations')"
     [ "$selected_count" -eq 1 ] || error_json "$ACTION" LOCATION_NOT_FOUND 'Location is unavailable' 'Reload the locations list and choose a location again.' null 0 false
     target="$(printf '%s' "$selected" | jq -r '.[0].connect_target')"
     same_target_count="$(printf '%s' "$location_list" | jq --arg target "$target" '[.[] | select(.connect_target == $target)] | length')"
@@ -636,11 +684,20 @@ case "$ACTION" in
     release_lock
     [ "$RUN_RC" -eq 0 ] || run_error "$ACTION"
     new_data_file
-    status_data
+    if ! connect_data; then
+      new_data_file
+      locations_data
+      location_data="$(cat "$DATA_FILE")"
+      locations_refreshed=true
+      jq -cn --arg location "$target" '{connected:true,location:$location,last_location:$location,transport_mode:null,interface:null,warnings:[]}' > "$DATA_FILE"
+    fi
     save_current_location
     location="$(jq -r '.location // "VPN"' "$DATA_FILE")"
     record_user_event 'vpn.connect' 'Подключено' success "$location"
-    ok_json "$ACTION" "$(cat "$DATA_FILE")"
+    if [ "$locations_refreshed" = true ]; then
+      ok_json "$ACTION" "$(jq -cn --argjson status "$(cat "$DATA_FILE")" --argjson locations "$location_data" '{status:$status,locations:$locations.locations,locations_refreshed:true}')"
+    fi
+    ok_json "$ACTION" "$(jq -cn --argjson status "$(cat "$DATA_FILE")" '{status:$status,locations_refreshed:false}')"
     ;;
   favorites.list)
     ok_json "$ACTION" "$(jq -cn --argjson favorites "$(favorites_data)" '{favorites:$favorites}')"

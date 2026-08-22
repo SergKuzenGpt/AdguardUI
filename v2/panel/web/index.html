@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AdGuard VPN Panel</title>
+  <title>AdGuard VPN Panel v2.0.0</title>
   <link id="favicon" rel="icon" href="/vpn-panel/favicon.ico" sizes="any">
   <script>try{const cb=Date.now(),r=document.documentElement,s=JSON.parse(localStorage.getItem('adguardVpnPanelV2Appearance')),d=innerWidth<=640?s?.mobile:s?.desktop;r.style.setProperty('--poster-url',`url("/vpn-panel/assets/anime-poster.webp?v=${cb}")`);document.querySelector('#favicon').href=`/vpn-panel/favicon.ico?v=${cb}`;if(d){r.style.setProperty('--panel-opacity',d.panelOpacity);r.style.setProperty('--bg-size',d.bgSize+'%');r.style.setProperty('--bg-pos-x',d.bgPosX+'%');r.style.setProperty('--bg-pos-y',d.bgPosY+'%')}}catch(e){}</script>
   <link rel="stylesheet" href="/vpn-panel/style.css">
 </head>
 <body>
   <div class="app">
-    <div class="app-header"><h1>AdGuard VPN Panel</h1><div class="header-actions"><button id="btnLogin" class="small-btn">Войти</button><button id="btnDiagnostics" class="small-btn">Диагностика</button></div></div>
+    <div class="app-header"><h1>AdGuard VPN Panel v2.0.0</h1><div class="header-actions"><button id="btnLogin" class="small-btn">Войти</button><button id="btnDiagnostics" class="small-btn">Диагностика</button></div></div>
 
     <section class="panel">
       <div class="panel-title">Состояние</div>
@@ -59,7 +59,7 @@
         <div class="panel-header"><div id="diagnosticsTitle" class="panel-title no-margin">Диагностика</div><button id="btnCloseDiagnostics" class="small-btn">Закрыть</button></div>
         <div class="panel-header"><div class="panel-title no-margin">Готовность панели</div><button id="btnRefreshHealth" class="small-btn">Проверить</button></div>
         <div id="healthStatus" class="health-status">Проверка ещё не запускалась.</div>
-        <div class="panel-header journal-header"><div class="panel-title no-margin">Журнал CLI</div><div class="journal-actions"><select id="activityDay" class="activity-day" aria-label="Дата журнала"></select><button id="btnDownloadActivity" class="small-btn">Скачать</button></div></div>
+        <div class="panel-header journal-header"><div class="panel-title no-margin">Журнал CLI</div><div class="journal-actions"><select id="activityDay" class="activity-day" aria-label="Дата журнала"></select><button id="btnDownloadActivity" class="small-btn">Скачать</button><button id="btnClearActivity" class="small-btn danger">Очистить всё</button></div></div>
         <ul id="recentActions" class="recent-actions"><li class="recent-empty">Действий пока нет</li></ul>
       </section>
     </div>
