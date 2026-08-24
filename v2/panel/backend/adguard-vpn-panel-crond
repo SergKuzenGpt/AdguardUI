@@ -12,14 +12,24 @@ managed_pids() {
     [ "$executable" = "$BUSYBOX" ] || continue
     command="$(tr '\000' ' ' < "$proc/cmdline" 2>/dev/null || true)"
     case "$command" in
-      "crond -c $CRON_DIR"|"crond -c $CRON_DIR "*) printf '%s\n' "$pid" ;;
+      "crond -c $CRON_DIR"|"crond -c $CRON_DIR "*|"$BUSYBOX crond -c $CRON_DIR"|"$BUSYBOX crond -c $CRON_DIR "*)
+        printf '%s\n' "$pid"
+        ;;
     esac
   done
 }
 
 foreign_pids() {
-  for pid in $(pidof crond 2>/dev/null || true); do
-    case " $(managed_pids | tr '\n' ' ') " in
+  managed=" $(managed_pids | tr '\n' ' ') "
+  for proc in /proc/[0-9]*; do
+    [ -r "$proc/cmdline" ] || continue
+    pid="${proc##*/}"
+    command="$(tr '\000' ' ' < "$proc/cmdline" 2>/dev/null || true)"
+    case "$command" in
+      crond|"crond "*|*/crond|*/crond\ *|"$BUSYBOX crond"|"$BUSYBOX crond "*) ;;
+      *) continue ;;
+    esac
+    case "$managed" in
       *" $pid "*) ;;
       *) printf '%s\n' "$pid" ;;
     esac

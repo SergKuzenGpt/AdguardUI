@@ -8,13 +8,22 @@ const citiesLc = Object.fromEntries(Object.entries(cityTranslations).map(([key, 
 const regionNames = typeof Intl.DisplayNames === 'function' ? new Intl.DisplayNames(['ru'], { type: 'region' }) : null;
 
 const state = { locations: [], favorites: new Set(), filter: '', currentStatus: null, currentMode: null, recentActions: [], appearance: null, busy: false, toastTimer: null, loginTimer: null, exclusionsTimer: null, exclusionsJobId: null, exclusionsPollFailures: 0, exclusions: null };
-const el = Object.fromEntries(['statusBadge','locationBadge','locationRow','locationLabel','modeText','locationsBody','recentPreview','recentActions','activityDay','btnDownloadActivity','btnClearActivity','toast','btnLogin','loginModal','btnCloseLogin','loginHint','loginLink','loginExpires','btnDiagnostics','diagnosticsModal','btnCloseDiagnostics','btnExclusions','exclusionsModal','btnCloseExclusions','btnExclusionsSync','exclusionsSchedule','btnSaveExclusionsSchedule','exclusionsTaskStatus','exclusionsTaskTitle','exclusionsTaskStats','exclusionsTaskMessage','exclusionsProgress','exclusionsProgressBar','generalExclusionsUrl','selectiveExclusionsUrl','btnSaveGeneralUrl','btnSaveSelectiveUrl','generalExclusionsState','selectiveExclusionsState','generalExclusionsSummary','selectiveExclusionsSummary','btnClearExclusions','btnRefreshStatus','btnRefreshLocations','btnRefreshHealth','healthStatus','btnConnectLast','btnFastest','btnDisconnect','btnModeGeneral','btnModeSelective','btnClearFilter','filterInput','rangeOpacity','rangeBgSize','rangeBgX','rangeBgY','btnSaveAppearance','inputFilePoster','inputFileFavicon','btnUploadPoster','btnUploadFavicon'].map((id) => [id, q(id)]));
+const el = Object.fromEntries(['statusPanel','statusOrb','statusBadge','locationBadge','locationRow','locationLabel','modeText','locationsBody','recentPreview','recentActions','activityDay','btnDownloadActivity','btnClearActivity','toast','btnLogin','loginModal','btnCloseLogin','loginHint','loginLink','loginExpires','loginProgress','btnDiagnostics','diagnosticsModal','btnCloseDiagnostics','btnExclusions','exclusionsModal','btnCloseExclusions','btnExclusionsSync','exclusionsSchedule','btnSaveExclusionsSchedule','exclusionsSchedulerStatus','exclusionsSchedulerDecision','exclusionsSchedulerDetails','exclusionsTaskStatus','exclusionsTaskTitle','exclusionsTaskStats','exclusionsTaskMessage','exclusionsProgress','exclusionsProgressBar','generalExclusionsUrl','selectiveExclusionsUrl','btnSaveGeneralUrl','btnSaveSelectiveUrl','generalExclusionsState','selectiveExclusionsState','generalExclusionsSummary','selectiveExclusionsSummary','btnClearExclusions','btnRefreshStatus','btnRefreshLocations','btnRefreshHealth','healthStatus','btnConnectLast','btnFastest','btnDisconnect','btnModeGeneral','btnModeSelective','btnClearFilter','filterInput','rangeOpacity','rangeBgSize','rangeBgX','rangeBgY','valueOpacity','valueBgSize','valueBgX','valueBgY','btnSaveAppearance','inputFilePoster','inputFileFavicon','posterFileName','faviconFileName','btnUploadPoster','btnUploadFavicon'].map((id) => [id, q(id)]));
 
 const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[char]));
 const translateCountry = (value, iso) => countriesLc[String(value || '').trim().toLowerCase()] || regionNames?.of(iso || '') || value || '—';
 const translateCity = (value) => { const normalized = String(value || '').trim().replace(/\s+/g, ' '); return citiesLc[normalized.toLowerCase()] || normalized || '—'; };
 const locationLabel = (value) => translateCity(value);
 const modeLabel = (value) => value === 'general' ? 'General' : value === 'selective' ? 'Selective' : '—';
+const setButtonLabel = (button, text) => { const label = button?.querySelector('.btn-label'); if (label) label.textContent = text; else if (button) button.textContent = text; };
+function updateAppearanceOutputs() {
+  if (!el.rangeOpacity?.value) return;
+  el.valueOpacity.textContent = Number(el.rangeOpacity.value).toFixed(2);
+  el.valueBgSize.textContent = `${el.rangeBgSize.value}%`;
+  el.valueBgX.textContent = `${el.rangeBgX.value}%`;
+  el.valueBgY.textContent = `${el.rangeBgY.value}%`;
+}
+function updateFileName(input, output) { output.textContent = input.files?.[0]?.name || 'Файл не выбран'; }
 
 function showToast(message, type = 'info', duration = 2200) {
   window.clearTimeout(state.toastTimer); el.toast.textContent = message; el.toast.className = `toast ${type}`; requestAnimationFrame(() => el.toast.classList.add('show'));
@@ -54,7 +63,12 @@ function renderRecentActions() {
     return `<li class="recent-${escapeHtml(item.result === 'partial' || (item.exit_code != null && Number(item.exit_code) !== 0) ? 'error' : 'success')}"><span class="recent-time">${escapeHtml(new Date(item.timestamp_ms).toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit' }))}</span><span class="recent-text"><strong>${escapeHtml(item.message || 'Синхронизация исключений')}</strong>${item.mode ? ` · ${escapeHtml(modeLabel(item.mode))}` : ''}${item.duration_ms ? ` · ${Math.ceil(Number(item.duration_ms) / 1000)} сек` : ''}${details}</span></li>`;
   });
   const syncSummaryEntries = state.recentActions.filter((item) => item.kind === 'event' && item.event === 'exclusions.sync').slice().reverse().map((item) => `<li class="recent-${escapeHtml(item.result === 'success' ? 'success' : 'error')}"><span class="recent-time">${escapeHtml(new Date(item.timestamp_ms).toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit' }))}</span><span class="recent-text"><strong>${escapeHtml(item.label)}</strong>${item.trigger ? ` · ${escapeHtml(item.trigger === 'scheduled' ? 'По расписанию' : item.trigger === 'manual' ? 'Вручную' : item.trigger)}` : ''}</span></li>`);
-  const diagnosticEntries = [...cliEntries.map(renderCli), ...syncEntries, ...syncSummaryEntries];
+  const schedulerEntries = state.recentActions.filter((item) => item.kind === 'event' && (item.event === 'exclusions.scheduler' || item.event === 'exclusions.schedule.save')).slice().reverse().map((item) => {
+    const detail = Object.fromEntries(Object.entries({ schedule:item.schedule, previous_schedule:item.previous_schedule, last_scheduled_date:item.last_scheduled_date, decision:item.decision, next_attempt_at:item.next_attempt_at, trigger:item.trigger, daily_guard_reset:item.daily_guard_reset }).filter(([, value]) => value != null && value !== ''));
+    const details = Object.keys(detail).length ? `<details class="cli-output"><summary>Детали scheduler</summary><pre>${escapeHtml(JSON.stringify(detail, null, 2))}</pre></details>` : '';
+    return `<li class="recent-${escapeHtml(item.result === 'error' ? 'error' : 'success')}"><span class="recent-time">${escapeHtml(new Date(item.timestamp_ms).toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit' }))}</span><span class="recent-text"><strong>${escapeHtml(item.label || 'Решение scheduler')}</strong>${details}</span></li>`;
+  });
+  const diagnosticEntries = [...cliEntries.map(renderCli), ...syncEntries, ...syncSummaryEntries, ...schedulerEntries];
   el.recentActions.innerHTML = diagnosticEntries.length ? diagnosticEntries.join('') : '<li class="recent-empty">Запусков CLI пока нет</li>';
   const preview = state.recentActions.filter((item) => item.kind === 'event').slice().reverse().slice(0, 3);
   el.recentPreview.innerHTML = preview.length ? preview.map((item) => { const suffix = item.location ? `: ${locationLabel(item.location)}` : ''; return `<li class="recent-${escapeHtml(item.result || 'success')}"><span class="recent-time">${escapeHtml(new Date(item.timestamp_ms).toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit' }))}</span><span class="recent-text"><strong>${escapeHtml(item.label)}${escapeHtml(suffix)}</strong></span></li>`; }).join('') : '<li class="recent-empty">Действий пока нет</li>';
@@ -62,11 +76,26 @@ function renderRecentActions() {
 const exclusionsPhaseLabels = { queued:'В очереди', starting:'Запуск', downloading:'Загрузка', parsing_source:'Проверка источника', reading_cli:'Чтение CLI', diffing:'Расчёт изменений', adding:'Добавление', removing:'Удаление', retrying_add:'Повтор добавлений', retrying_remove:'Повтор удалений', verifying:'Проверка результата', clearing:'Очистка', mode_complete:'Режим завершён', mode_failed:'Ошибка режима' };
 const formatDateTime = (value) => value ? new Date(value).toLocaleString('ru-RU') : '';
 const exclusionsTriggerLabel = (trigger) => trigger === 'scheduled' ? 'По расписанию' : trigger === 'manual' ? 'Вручную' : trigger === 'legacy' ? 'Предыдущая версия' : '';
+const schedulerDecisionLabels = { awaiting_check:'Ожидание первой проверки cron', waiting_time:'Ожидание установленного времени', already_completed:'Плановый запуск сегодня уже выполнен', deferred_busy:'Worker занят — запуск отложен', start_accepted:'Плановый запуск принят', error:'Ошибка scheduler' };
+function formatSchedulerAttempt(value) {
+  if (!value) return '—';
+  if (value === 'next-minute') return 'на следующей минуте';
+  if (String(value).startsWith('tomorrowT')) return `завтра в ${String(value).slice(9, 14)}`;
+  const match = String(value).match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/);
+  return match ? `${match[1]} ${match[2]}` : String(value);
+}
+function renderScheduler(scheduler) {
+  const decision = scheduler?.decision || 'awaiting_check';
+  el.exclusionsSchedulerStatus.classList.toggle('error', decision === 'error');
+  el.exclusionsSchedulerDecision.textContent = schedulerDecisionLabels[decision] || scheduler?.message || decision;
+  const checked = scheduler?.checked_at ? formatDateTime(scheduler.checked_at) : '—';
+  el.exclusionsSchedulerDetails.textContent = `Последняя проверка: ${checked} · Расписание: ${scheduler?.schedule || '—'} · Последний запуск: ${scheduler?.last_scheduled_date || '—'} · Следующая попытка: ${formatSchedulerAttempt(scheduler?.next_attempt_at)}`;
+}
 function setExclusionsControls(active) {
   const blocked = !!active || state.busy;
   [el.btnExclusionsSync, el.btnClearExclusions, el.btnSaveGeneralUrl, el.btnSaveSelectiveUrl, el.btnSaveExclusionsSchedule].forEach((control) => { control.disabled = blocked; });
   [el.generalExclusionsUrl, el.selectiveExclusionsUrl, el.exclusionsSchedule].forEach((control) => { control.disabled = blocked; });
-  el.btnExclusionsSync.textContent = active ? (active.state === 'queued' ? 'Запускаем…' : active.type === 'clear' ? 'Очистка…' : 'Обновление…') : 'Обновить сейчас';
+  setButtonLabel(el.btnExclusionsSync, active ? (active.state === 'queued' ? 'Запускаем…' : active.type === 'clear' ? 'Очистка…' : 'Обновление…') : 'Обновить сейчас');
 }
 function renderExclusionsTask(status) {
   const active = status?.active_job; const last = status?.last_job;
@@ -127,17 +156,22 @@ function renderExclusions(data) {
   state.exclusions = data;
   el.generalExclusionsUrl.value = data?.general?.url || ''; el.selectiveExclusionsUrl.value = data?.selective?.url || ''; el.exclusionsSchedule.value = data?.schedule || '05:00';
   renderExclusionsTask(data?.status);
+  renderScheduler(data?.scheduler);
   renderExclusionsMode(data, 'general'); renderExclusionsMode(data, 'selective');
 }
 function stopExclusionsPolling() { window.clearTimeout(state.exclusionsTimer); state.exclusionsTimer = null; state.exclusionsJobId = null; state.exclusionsPollFailures = 0; }
 function scheduleExclusionsPoll(delay = 1000) { window.clearTimeout(state.exclusionsTimer); state.exclusionsTimer = window.setTimeout(pollExclusions, delay); }
+const exclusionsModalIsOpen = () => !el.exclusionsModal.classList.contains('hidden');
 function startExclusionsPolling(jobId) { state.exclusionsJobId = jobId || state.exclusions?.status?.active_job?.job_id || null; state.exclusionsPollFailures = 0; scheduleExclusionsPoll(700); }
 async function pollExclusions() {
   try {
     const current = await api('exclusions.sync.get'); renderExclusions(current); state.exclusionsPollFailures = 0;
     if (current.status?.active_job) { state.exclusionsJobId = current.status.active_job.job_id; scheduleExclusionsPoll(1000); return; }
-    stopExclusionsPolling();
-    await Promise.allSettled([refreshActivityDays(), refreshActivity(), refreshStatusAndMode()]);
+    const completedJob = !!state.exclusionsJobId;
+    state.exclusionsJobId = null;
+    state.exclusionsPollFailures = 0;
+    if (completedJob) await Promise.allSettled([refreshActivityDays(), refreshActivity(), refreshStatusAndMode()]);
+    if (exclusionsModalIsOpen()) scheduleExclusionsPoll(15000); else stopExclusionsPolling();
   } catch (error) {
     state.exclusionsPollFailures += 1;
     if (el.exclusionsTaskStatus && !el.exclusionsTaskStatus.classList.contains('hidden')) el.exclusionsTaskMessage.textContent = `Нет связи с панелью, повторяем запрос… (${state.exclusionsPollFailures})`;
@@ -147,6 +181,7 @@ async function pollExclusions() {
 async function refreshExclusions() {
   const data = await api('exclusions.sync.get'); renderExclusions(data);
   if (data.status?.active_job) startExclusionsPolling(data.status.active_job.job_id);
+  else if (exclusionsModalIsOpen()) scheduleExclusionsPoll(15000);
   else if (state.exclusionsTimer) stopExclusionsPolling();
   return data;
 }
@@ -186,7 +221,7 @@ function applyAppearance(settings, populateControls = true, refreshAssets = fals
     root.style.setProperty('--poster-url', `url("/vpn-panel/assets/anime-poster.webp?v=${Date.now()}")`);
     q('favicon').href = `/vpn-panel/favicon.ico?v=${Date.now()}`;
   }
-  if (populateControls) { el.rangeOpacity.value = current.panelOpacity; el.rangeBgSize.value = current.bgSize; el.rangeBgX.value = current.bgPosX; el.rangeBgY.value = current.bgPosY; }
+  if (populateControls) { el.rangeOpacity.value = current.panelOpacity; el.rangeBgSize.value = current.bgSize; el.rangeBgX.value = current.bgPosX; el.rangeBgY.value = current.bgPosY; updateAppearanceOutputs(); }
 }
 function appearanceFromControls() { return { panelOpacity:el.rangeOpacity.value, bgSize:el.rangeBgSize.value, bgPosX:el.rangeBgX.value, bgPosY:el.rangeBgY.value }; }
 async function uploadImage(type, input, maxBytes) {
@@ -199,8 +234,9 @@ async function uploadImage(type, input, maxBytes) {
 }
 function renderStatus(status) {
   state.currentStatus = status || null;
+  el.statusPanel.dataset.state = status?.connected ? 'connected' : status ? 'disconnected' : 'unknown';
   if (status?.connected) { el.statusBadge.textContent = 'Подключён'; el.statusBadge.className = 'status-badge status-online'; el.locationLabel.textContent = 'Текущая локация:'; el.locationBadge.textContent = locationLabel(status.location); el.locationBadge.className = 'location-badge'; el.locationRow.style.display = ''; }
-  else { el.statusBadge.textContent = status ? 'Отключён' : '—'; el.statusBadge.className = 'status-badge status-offline'; el.locationLabel.textContent = 'Последняя локация:'; el.locationBadge.textContent = status?.last_location ? locationLabel(status.last_location) : '—'; el.locationBadge.className = 'location-badge location-offline'; el.locationRow.style.display = status?.last_location ? '' : 'none'; }
+  else { el.statusBadge.textContent = status ? 'Отключён' : '—'; el.statusBadge.className = 'status-badge status-offline'; el.locationLabel.textContent = 'Последняя локация:'; el.locationBadge.textContent = status?.last_location ? `${locationLabel(status.last_location)} (последняя)` : '—'; el.locationBadge.className = 'location-badge location-offline'; el.locationRow.style.display = status?.last_location ? '' : 'none'; }
   updateSmartButtons();
 }
 function renderMode(mode) { state.currentMode = mode || null; el.modeText.textContent = modeLabel(mode?.value); updateSmartButtons(); }
@@ -216,6 +252,7 @@ function renderHealth(data) {
 }
 function comparableLocation(value) { return String(value || '').trim().replace(/\s+\(Virtual\)$/i, '').toUpperCase(); }
 function isCurrent(item) { return !!(state.currentStatus?.connected && comparableLocation(state.currentStatus.location) === comparableLocation(item.connect_target || item.city)); }
+function isStatusLocation(item) { const status = state.currentStatus; const location = status?.connected ? status.location : status?.last_location; return !!(location && comparableLocation(location) === comparableLocation(item.connect_target || item.city)); }
 function isFavorite(item) { return state.favorites.has(item.location_key); }
 function filteredLocations() {
   const items = [...state.locations].sort((a, b) => Number(isFavorite(b)) - Number(isFavorite(a))); const filter = state.filter.trim().toLowerCase();
@@ -225,10 +262,10 @@ function renderLocations() {
   const rows = filteredLocations(); if (!rows.length) { el.locationsBody.innerHTML = '<tr><td colspan="5">Ничего не найдено</td></tr>'; return; }
   let hadFavorite = false; let divider = false;
   el.locationsBody.innerHTML = rows.map((item) => {
-    const favorite = isFavorite(item), current = isCurrent(item); let separator = '';
+    const favorite = isFavorite(item), current = isCurrent(item), selected = isStatusLocation(item); let separator = '';
     if (favorite) hadFavorite = true; else if (hadFavorite && !divider && !state.filter.trim()) { divider = true; separator = '<tr class="favorites-divider"><td colspan="5"><div class="favorites-divider-line"></div></td></tr>'; }
     const country = translateCountry(item.country, item.iso), city = translateCity(item.city), ping = item.ping_ms == null ? '—' : `${item.ping_ms} ms`;
-    return `${separator}<tr class="${current ? 'current-row' : ''}"><td class="col-country" title="${escapeHtml(country)}">${escapeHtml(country)}</td><td class="col-city" title="${escapeHtml(city)}">${escapeHtml(city)}</td><td class="col-ping">${escapeHtml(ping)}</td><td class="col-fav"><button class="fav-btn ${favorite ? 'fav-active' : 'fav-idle'}" data-favorite="${escapeHtml(item.location_key)}">${favorite ? '★' : '☆'}</button></td><td class="col-action"><button class="${current ? 'current-btn' : ''}" data-location="${escapeHtml(item.location_key)}" ${current ? 'disabled' : ''}>${current ? 'Текущая' : 'Подкл.'}</button></td></tr>`;
+    return `${separator}<tr class="${selected ? 'current-row' : ''}"><td class="col-country" title="${escapeHtml(country)}">${escapeHtml(country)}</td><td class="col-city" title="${escapeHtml(city)}">${escapeHtml(city)}</td><td class="col-ping">${escapeHtml(ping)}</td><td class="col-fav"><button class="fav-btn ${favorite ? 'fav-active' : 'fav-idle'}" data-favorite="${escapeHtml(item.location_key)}">${favorite ? '★' : '☆'}</button></td><td class="col-action"><button class="${current ? 'current-btn' : ''}" data-location="${escapeHtml(item.location_key)}" ${current ? 'disabled' : ''}>${current ? 'Текущая' : 'Подкл.'}</button></td></tr>`;
   }).join('');
 }
 function renderLocationSelection() {
@@ -236,9 +273,9 @@ function renderLocationSelection() {
     const item = state.locations.find((candidate) => candidate.location_key === button.dataset.location);
     if (!item) return;
     const current = isCurrent(item), row = button.closest('tr');
-    row?.classList.toggle('current-row', current);
+    row?.classList.toggle('current-row', isStatusLocation(item));
     button.classList.toggle('current-btn', current);
-    button.textContent = current ? 'Текущая' : 'Подкл.';
+    setButtonLabel(button, current ? 'Текущая' : 'Подкл.');
     button.disabled = current || state.busy;
   });
 }
@@ -273,7 +310,7 @@ function closeDiagnostics() { el.diagnosticsModal.classList.add('hidden'); el.bt
 el.btnCloseDiagnostics.addEventListener('click', closeDiagnostics);
 el.diagnosticsModal.querySelector('[data-close-diagnostics]').addEventListener('click', closeDiagnostics);
 document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !el.diagnosticsModal.classList.contains('hidden')) closeDiagnostics(); });
-function closeExclusions() { el.exclusionsModal.classList.add('hidden'); el.btnExclusions.focus(); }
+function closeExclusions() { el.exclusionsModal.classList.add('hidden'); stopExclusionsPolling(); el.btnExclusions.focus(); }
 el.btnExclusions.addEventListener('click', async () => { el.exclusionsModal.classList.remove('hidden'); el.btnCloseExclusions.focus(); try { await refreshExclusions(); } catch (error) { showToast(error.message, 'error-toast', 3200); } });
 el.btnCloseExclusions.addEventListener('click', closeExclusions);
 el.exclusionsModal.querySelector('[data-close-exclusions]').addEventListener('click', closeExclusions);
@@ -281,10 +318,10 @@ document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && 
 async function saveExclusionsUrl(mode) { const input = mode === 'general' ? el.generalExclusionsUrl : el.selectiveExclusionsUrl; await api('exclusions.sync.url.set', { mode, url:input.value.trim() }); await refreshExclusions(); showToast(`URL ${modeLabel(mode)} сохранён`, 'success'); }
 el.btnSaveGeneralUrl.addEventListener('click', () => saveExclusionsUrl('general').catch((error) => showToast(error.message, 'error-toast', 3200)));
 el.btnSaveSelectiveUrl.addEventListener('click', () => saveExclusionsUrl('selective').catch((error) => showToast(error.message, 'error-toast', 3200)));
-el.btnSaveExclusionsSchedule.addEventListener('click', async () => { try { await api('exclusions.sync.schedule.set', { schedule:el.exclusionsSchedule.value }); await refreshExclusions(); showToast('Время синхронизации сохранено', 'success'); } catch (error) { showToast(error.message, 'error-toast', 3200); } });
+el.btnSaveExclusionsSchedule.addEventListener('click', async () => { try { const result = await api('exclusions.sync.schedule.set', { schedule:el.exclusionsSchedule.value }); await refreshExclusions(); showToast(result.changed ? 'Время изменено — плановый запуск сегодня снова разрешён' : 'Время не изменилось', 'success'); } catch (error) { showToast(error.message, 'error-toast', 3200); } });
 async function startExclusionsTask(action, type) {
   el.btnExclusionsSync.disabled = true; el.btnClearExclusions.disabled = true;
-  if (type === 'sync') el.btnExclusionsSync.textContent = 'Запускаем…';
+  if (type === 'sync') setButtonLabel(el.btnExclusionsSync, 'Запускаем…');
   try {
     const queued = await api(action);
     if (state.exclusions && queued.status) renderExclusions({ ...state.exclusions, status:queued.status });
@@ -300,10 +337,10 @@ el.btnClearExclusions.addEventListener('click', () => { if (window.confirm('Бу
 function closeLogin() { window.clearTimeout(state.loginTimer); state.loginTimer = null; el.loginModal.classList.add('hidden'); el.btnLogin.focus(); }
 function renderLogin(data) {
   const url = data?.login_url;
-  if (url) { el.loginHint.textContent = 'Откройте ссылку и завершите вход в браузере. Панель сама проверит результат.'; el.loginLink.href = url; el.loginLink.textContent = url; el.loginLink.classList.remove('hidden'); el.loginExpires.textContent = data.expires_seconds ? `Ссылка действует около ${Math.ceil(data.expires_seconds / 60)} мин.` : ''; }
-  else if (data?.running) { el.loginHint.textContent = 'Получаем ссылку для входа…'; el.loginLink.classList.add('hidden'); el.loginExpires.textContent = ''; }
-  else if (data?.exit_code === 0) { el.loginHint.textContent = 'Вход выполнен. Обновляем данные панели…'; el.loginLink.classList.add('hidden'); el.loginExpires.textContent = ''; }
-  else { el.loginHint.textContent = 'Не удалось получить ссылку для входа.'; el.loginLink.classList.add('hidden'); el.loginExpires.textContent = ''; }
+  if (url) { el.loginHint.textContent = 'Откройте ссылку и завершите вход в браузере. Панель сама проверит результат.'; el.loginLink.href = url; el.loginLink.textContent = url; el.loginLink.classList.remove('hidden'); el.loginExpires.textContent = data.expires_seconds ? `Ссылка действует около ${Math.ceil(data.expires_seconds / 60)} мин.` : ''; el.loginProgress.classList.add('hidden'); }
+  else if (data?.running) { el.loginHint.textContent = 'Получаем ссылку для входа…'; el.loginLink.classList.add('hidden'); el.loginExpires.textContent = ''; el.loginProgress.classList.remove('hidden'); }
+  else if (data?.exit_code === 0) { el.loginHint.textContent = 'Вход выполнен. Обновляем данные панели…'; el.loginLink.classList.add('hidden'); el.loginExpires.textContent = ''; el.loginProgress.classList.remove('hidden'); }
+  else { el.loginHint.textContent = 'Не удалось получить ссылку для входа.'; el.loginLink.classList.add('hidden'); el.loginExpires.textContent = ''; el.loginProgress.classList.add('hidden'); }
 }
 async function pollLogin() {
   try {
@@ -320,7 +357,7 @@ async function completeLogin() {
   showToast('Вход в AdGuard VPN выполнен', 'success');
 }
 el.btnLogin.addEventListener('click', async () => {
-  el.loginModal.classList.remove('hidden'); el.loginHint.textContent = 'Получаем ссылку для входа…'; el.loginLink.classList.add('hidden'); el.loginExpires.textContent = '';
+  el.loginModal.classList.remove('hidden'); el.loginHint.textContent = 'Получаем ссылку для входа…'; el.loginLink.classList.add('hidden'); el.loginExpires.textContent = ''; el.loginProgress.classList.remove('hidden');
   try { const data = await api('auth.login.start'); renderLogin(data); if (data.running) { window.clearTimeout(state.loginTimer); state.loginTimer = window.setTimeout(pollLogin, 600); } else if (data.exit_code === 0) await completeLogin(); }
   catch (error) { el.loginHint.textContent = error.message; }
 });
@@ -342,6 +379,7 @@ el.btnModeSelective.addEventListener('click', () => setMode('selective'));
 ['rangeOpacity','rangeBgSize','rangeBgX','rangeBgY'].forEach((id) => el[id].addEventListener('input', () => {
   const base = state.appearance || {};
   applyAppearance({ ...base, [activeAppearanceDevice()]:appearanceFromControls() }, false);
+  updateAppearanceOutputs();
 }));
 el.btnSaveAppearance.addEventListener('click', () => execute('Сохранение настроек...', 'Настройки сохранены', async () => {
   const data = await api('appearance.set', { device:activeAppearanceDevice(), settings:appearanceFromControls() });
@@ -349,6 +387,8 @@ el.btnSaveAppearance.addEventListener('click', () => execute('Сохранени
 }));
 el.btnUploadPoster.addEventListener('click', () => execute('Загрузка фона...', 'Фон загружен', () => uploadImage('background', el.inputFilePoster, 2097152)));
 el.btnUploadFavicon.addEventListener('click', () => execute('Загрузка иконки...', 'Иконка загружена', () => uploadImage('favicon', el.inputFileFavicon, 102400)));
+el.inputFilePoster.addEventListener('change', () => updateFileName(el.inputFilePoster, el.posterFileName));
+el.inputFileFavicon.addEventListener('change', () => updateFileName(el.inputFileFavicon, el.faviconFileName));
 window.addEventListener('resize', () => {
   const nextDevice = activeAppearanceDevice();
   if (nextDevice === renderedAppearanceDevice) return;
@@ -362,7 +402,7 @@ el.btnDownloadActivity.addEventListener('click', async () => {
   try {
     const data = await api('activity.list', { date: el.activityDay.value });
     const text = (data.entries || []).map((item) => item.kind === 'event'
-      ? `[${new Date(item.timestamp_ms).toISOString()}] EVENT${item.trigger ? ` [${item.trigger}]` : ''}: ${item.label}`
+      ? `[${new Date(item.timestamp_ms).toISOString()}] EVENT${item.trigger ? ` [${item.trigger}]` : ''}: ${item.label}${item.event === 'exclusions.scheduler' || item.event === 'exclusions.schedule.save' ? `\n${JSON.stringify(item)}\n` : ''}`
       : item.kind === 'exclusions-sync'
         ? `[${new Date(item.timestamp_ms).toISOString()}] EXCLUSIONS ${item.stage}${item.mode ? ` (${item.mode})` : ''}: ${item.message}\n${JSON.stringify(item)}\n`
         : [`[${new Date(item.timestamp_ms).toISOString()}] ${item.command}`, `exit=${item.exit_code}; duration_ms=${item.duration_ms}; truncated=${item.truncated}`, 'stdout:', item.stdout || '', 'stderr:', item.stderr || '', ''].join('\n')).join('\n');

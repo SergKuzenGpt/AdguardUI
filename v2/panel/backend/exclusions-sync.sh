@@ -15,6 +15,8 @@ CONFIG_FILE="$EXCLUSIONS_DIR/state.json"
 STATUS_FILE="$EXCLUSIONS_DIR/status.json"
 LOCK_DIR="$EXCLUSIONS_DIR/lock"
 ACTIVITY_DIR="$STATE_DIR"
+SCHEDULER_FILE="${PANEL_V2_SCHEDULER_FILE:-/tmp/adguard-vpn-panel-v2-scheduler.json}"
+SCHEDULER_EVENT_KEY_FILE="${PANEL_V2_SCHEDULER_EVENT_KEY_FILE:-/tmp/adguard-vpn-panel-v2-scheduler-event-key}"
 MAX_BYTES=3145728
 TASK_KIND=exclusions-sync
 SELF="$0"
@@ -116,6 +118,49 @@ record_summary() {
   [ "$warnings" -gt 0 ] && label="$label, предупреждений $warnings"
   entry="$(jq -cn --arg kind event --arg origin system --arg event exclusions.sync --arg label "$label" --arg result "$result" --arg job_id "$TASK_JOB_ID" --arg trigger "$TASK_TRIGGER" --argjson timestamp_ms "$(now_ms)" '{kind:$kind,origin:$origin,event:$event,label:$label,result:$result,job_id:$job_id,trigger:$trigger,timestamp_ms:$timestamp_ms}')" || return 0
   printf '%s\n' "$entry" >> "$ACTIVITY_DIR/activity-$day.jsonl" 2>/dev/null || true
+}
+
+local_time_at_epoch() {
+  date -d "@$1" '+%Y-%m-%dT%H:%M:%S' 2>/dev/null || true
+}
+
+next_minute_at() {
+  seconds="$(now_s)"
+  case "$seconds" in ''|*[!0-9]*) printf '%s' next-minute ;; *) local_time_at_epoch "$((seconds+60))" ;; esac
+}
+
+tomorrow_at_schedule() {
+  schedule_value="$1"; seconds="$(now_s)"
+  case "$seconds" in
+    ''|*[!0-9]*) printf 'tomorrowT%s:00' "$schedule_value" ;;
+    *) tomorrow="$(date -d "@$((seconds+86400))" +%F 2>/dev/null || true)"; [ -n "$tomorrow" ] && printf '%sT%s:00' "$tomorrow" "$schedule_value" || printf 'tomorrowT%s:00' "$schedule_value" ;;
+  esac
+}
+
+write_scheduler_state() {
+  decision="$1"; next_attempt="$2"; schedule_value="$3"; last_date="$4"; message="$5"
+  checked="$(now_ms)"
+  content="$(jq -cn --arg decision "$decision" --arg next_attempt "$next_attempt" --arg schedule "$schedule_value" --arg last_date "$last_date" --arg message "$message" --argjson checked_at "$checked" '{version:1,checked_at:$checked_at,schedule:$schedule,last_scheduled_date:(if $last_date=="" then null else $last_date end),decision:$decision,next_attempt_at:(if $next_attempt=="" then null else $next_attempt end),trigger:"scheduled",message:$message}')" || return 1
+  scheduler_dir="$(dirname "$SCHEDULER_FILE")"; mkdir -p "$scheduler_dir" || return 1
+  scheduler_temp="$SCHEDULER_FILE.$$"
+  printf '%s\n' "$content" > "$scheduler_temp" || return 1
+  chmod 600 "$scheduler_temp" 2>/dev/null || true
+  mv "$scheduler_temp" "$SCHEDULER_FILE"
+}
+
+record_scheduler_event() {
+  decision="$1"; result="$2"; label="$3"; schedule_value="$4"; last_date="$5"; next_attempt="$6"; dedup_key="${7:-}"
+  if [ -n "$dedup_key" ]; then
+    previous_key="$(cat "$SCHEDULER_EVENT_KEY_FILE" 2>/dev/null || true)"
+    [ "$previous_key" = "$dedup_key" ] && return 0
+  fi
+  day="$(date +%F 2>/dev/null)"; case "$day" in ????-??-??) ;; *) return 0 ;; esac
+  entry="$(jq -cn --arg kind event --arg origin system --arg event exclusions.scheduler --arg label "$label" --arg result "$result" --arg trigger scheduled --arg schedule "$schedule_value" --arg last_date "$last_date" --arg decision "$decision" --arg next_attempt "$next_attempt" --argjson timestamp_ms "$(now_ms)" '{kind:$kind,origin:$origin,event:$event,label:$label,result:$result,trigger:$trigger,schedule:$schedule,previous_schedule:null,last_scheduled_date:(if $last_date=="" then null else $last_date end),decision:$decision,next_attempt_at:(if $next_attempt=="" then null else $next_attempt end),timestamp_ms:$timestamp_ms}')" || return 0
+  printf '%s\n' "$entry" >> "$ACTIVITY_DIR/activity-$day.jsonl" 2>/dev/null || true
+  if [ -n "$dedup_key" ]; then
+    key_temp="$SCHEDULER_EVENT_KEY_FILE.$$"
+    printf '%s\n' "$dedup_key" > "$key_temp" 2>/dev/null && mv "$key_temp" "$SCHEDULER_EVENT_KEY_FILE" 2>/dev/null || true
+  fi
 }
 
 lock_is_live() {
@@ -483,12 +528,56 @@ run_task() {
 }
 
 scheduled() {
-  ensure_config || exit 2
-  current_hour="$(date +%H | sed 's/^0//')"; current_minute="$(date +%M | sed 's/^0//')"; [ -n "$current_hour" ] || current_hour=0; [ -n "$current_minute" ] || current_minute=0
+  if ! ensure_config; then
+    write_scheduler_state error "$(next_minute_at)" '' '' 'Не удалось прочитать настройки расписания' || true
+    record_scheduler_event error error 'Ошибка scheduler: настройки расписания недоступны' '' '' "$(next_minute_at)" 'error|config' || true
+    exit 2
+  fi
+  clock_hm="${PANEL_V2_SCHEDULER_NOW_HM:-$(date +%H:%M)}"
+  current_hour="$(printf '%s' "${clock_hm%:*}" | sed 's/^0//')"; current_minute="$(printf '%s' "${clock_hm#*:}" | sed 's/^0//')"; [ -n "$current_hour" ] || current_hour=0; [ -n "$current_minute" ] || current_minute=0
   schedule="$(jq -r '.schedule' "$CONFIG_FILE")"; schedule_hour="${schedule%:*}"; schedule_minute="${schedule#*:}"; schedule_hour="$(printf '%s' "$schedule_hour" | sed 's/^0//')"; schedule_minute="$(printf '%s' "$schedule_minute" | sed 's/^0//')"; [ -n "$schedule_hour" ] || schedule_hour=0; [ -n "$schedule_minute" ] || schedule_minute=0
   current_total=$((current_hour*60+current_minute)); schedule_total=$((schedule_hour*60+schedule_minute)); today="$(date +%F)"; last="$(jq -r '.last_scheduled_date // ""' "$CONFIG_FILE")"
-  [ "$current_total" -ge "$schedule_total" ] && [ "$today" != "$last" ] || exit 0
-  enqueue_task sync scheduled
+  if [ "$current_total" -lt "$schedule_total" ]; then
+    next_attempt="${today}T${schedule}:00"
+    if ! write_scheduler_state waiting_time "$next_attempt" "$schedule" "$last" 'Ожидание установленного времени'; then
+      record_scheduler_event error error 'Ошибка scheduler: не удалось сохранить RAM-состояние' "$schedule" "$last" "$next_attempt" "error|heartbeat|$today|$schedule" || true
+      exit 2
+    fi
+    exit 0
+  fi
+  if [ "$today" = "$last" ]; then
+    next_attempt="$(tomorrow_at_schedule "$schedule")"
+    if ! write_scheduler_state already_completed "$next_attempt" "$schedule" "$last" 'Плановый запуск сегодня уже выполнен'; then
+      record_scheduler_event error error 'Ошибка scheduler: не удалось сохранить RAM-состояние' "$schedule" "$last" "$next_attempt" "error|heartbeat|$today|$schedule" || true
+      exit 2
+    fi
+    record_scheduler_event already_completed success 'Плановый запуск сегодня уже выполнен' "$schedule" "$last" "$next_attempt" "already_completed|$today|$schedule|$last"
+    exit 0
+  fi
+
+  enqueue_result="$(enqueue_task sync scheduled)"; enqueue_rc=$?
+  if [ "$enqueue_rc" -ne 0 ]; then
+    next_attempt="$(next_minute_at)"
+    write_scheduler_state error "$next_attempt" "$schedule" "$last" 'Scheduler не смог поставить задачу в очередь' || true
+    record_scheduler_event error error 'Ошибка scheduler при постановке задачи в очередь' "$schedule" "$last" "$next_attempt" "error|enqueue|$today|$schedule|$enqueue_rc"
+    exit "$enqueue_rc"
+  fi
+  accepted="$(printf '%s' "$enqueue_result" | jq -r '.accepted // false')"
+  if [ "$accepted" = true ]; then
+    if ! write_scheduler_state start_accepted '' "$schedule" "$today" 'Плановый запуск принят'; then
+      record_scheduler_event error error 'Плановый запуск принят, но RAM-состояние scheduler не сохранено' "$schedule" "$today" '' "error|heartbeat|$today|$schedule" || true
+    fi
+    record_scheduler_event start_accepted success 'Плановый запуск принят' "$schedule" "$today" ''
+  else
+    active_job="$(printf '%s' "$enqueue_result" | jq -r '.job_id // "unknown"')"
+    next_attempt="$(next_minute_at)"
+    if ! write_scheduler_state deferred_busy "$next_attempt" "$schedule" "$last" 'Worker занят; повтор на следующей минуте'; then
+      record_scheduler_event error error 'Ошибка scheduler: не удалось сохранить RAM-состояние' "$schedule" "$last" "$next_attempt" "error|heartbeat|$today|$schedule" || true
+      exit 2
+    fi
+    record_scheduler_event deferred_busy warning 'Плановый запуск отложен: worker занят' "$schedule" "$last" "$next_attempt" "deferred_busy|$today|$schedule|$active_job"
+  fi
+  printf '%s\n' "$enqueue_result"
 }
 
 case "${1:-}" in

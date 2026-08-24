@@ -2,14 +2,15 @@
 # AdGuard VPN Panel v2 API. Requires jq and GNU timeout from Entware.
 
 PATH=/opt/bin:/opt/sbin:/opt/usr/bin:/opt/usr/sbin:/bin:/sbin:/usr/bin:/usr/sbin
+[ -n "${PANEL_V2_EXTRA_PATH:-}" ] && PATH="$PANEL_V2_EXTRA_PATH:$PATH"
 export PATH
 export HOME=/opt/home/admin
 export XDG_CONFIG_HOME="$HOME/.config"
 export XDG_DATA_HOME="$HOME/.local/share"
 export XDG_CACHE_HOME="$HOME/.cache"
 
-CLI=/opt/bin/adguardvpn-cli
-STATE_DIR=/opt/var/adguard-vpn-panel-v2
+CLI="${ADGUARD_VPN_CLI:-/opt/bin/adguardvpn-cli}"
+STATE_DIR="${PANEL_V2_STATE_DIR:-/opt/var/adguard-vpn-panel-v2}"
 FAVORITES_FILE="$STATE_DIR/favorites.json"
 SETTINGS_FILE="$STATE_DIR/settings.json"
 LAST_LOCATION_FILE="$STATE_DIR/last-location.json"
@@ -30,8 +31,10 @@ CLI_TIMEOUT_SECONDS=35
 EXCLUSIONS_DIR="$STATE_DIR/exclusions"
 EXCLUSIONS_STATE_FILE="$EXCLUSIONS_DIR/state.json"
 EXCLUSIONS_STATUS_FILE="$EXCLUSIONS_DIR/status.json"
-EXCLUSIONS_WORKER=/opt/share/www/cgi-bin/exclusions-sync.sh
+EXCLUSIONS_WORKER="${PANEL_V2_EXCLUSIONS_WORKER:-/opt/share/www/cgi-bin/exclusions-sync.sh}"
 EXCLUSIONS_URL_HELPER="${PANEL_V2_URL_HELPER:-/opt/share/www/cgi-bin/exclusions-url.sh}"
+EXCLUSIONS_SCHEDULER_FILE="${PANEL_V2_SCHEDULER_FILE:-/tmp/adguard-vpn-panel-v2-scheduler.json}"
+EXCLUSIONS_SCHEDULER_EVENT_KEY_FILE="${PANEL_V2_SCHEDULER_EVENT_KEY_FILE:-/tmp/adguard-vpn-panel-v2-scheduler-event-key}"
 DEFAULT_GENERAL_URL='https://gist.githubusercontent.com/SergKuzenGpt/3bb2a7a239e7255e063e00ee5abcac80/raw/general.txt'
 DEFAULT_SELECTIVE_URL='https://gist.githubusercontent.com/SergKuzenGpt/0c1e0d1c765698b38b5539d7da973e78/raw/selective.txt'
 
@@ -200,10 +203,12 @@ record_user_event() {
   label="$2"
   result="${3:-success}"
   location="${4:-}"
+  extra="${5-}"
+  [ -n "$extra" ] || extra='{}'
   mkdir -p "$STATE_DIR" || return 0
   day="$(date +%F 2>/dev/null)"
   case "$day" in ????-??-??) ;; *) return 0 ;; esac
-  entry="$(jq -cn --arg kind event --arg origin user --arg event "$event" --arg label "$label" --arg result "$result" --arg location "$location" --argjson timestamp_ms "$(now_ms)" '{kind:$kind,origin:$origin,event:$event,label:$label,result:$result,location:(if $location == "" then null else $location end),timestamp_ms:$timestamp_ms}')" || return 0
+  entry="$(jq -cn --arg kind event --arg origin user --arg event "$event" --arg label "$label" --arg result "$result" --arg location "$location" --argjson timestamp_ms "$(now_ms)" --argjson extra "$extra" '{kind:$kind,origin:$origin,event:$event,label:$label,result:$result,location:(if $location == "" then null else $location end),timestamp_ms:$timestamp_ms} + $extra')" || return 0
   printf '%s\n' "$entry" >> "$(activity_file_for_day "$day")" || return 0
   chmod 600 "$(activity_file_for_day "$day")" 2>/dev/null || true
   prune_activity
@@ -573,6 +578,46 @@ exclusions_status() {
   fi
 }
 
+next_minute_at() {
+  seconds="$(date +%s 2>/dev/null)"
+  case "$seconds" in
+    ''|*[!0-9]*) printf '%s' next-minute ;;
+    *) date -d "@$((seconds+60))" '+%Y-%m-%dT%H:%M:%S' 2>/dev/null || printf '%s' next-minute ;;
+  esac
+}
+
+tomorrow_at_schedule() {
+  schedule_value="$1"; seconds="$(date +%s 2>/dev/null)"
+  case "$seconds" in
+    ''|*[!0-9]*) printf 'tomorrowT%s:00' "$schedule_value" ;;
+    *) tomorrow="$(date -d "@$((seconds+86400))" +%F 2>/dev/null || true)"; [ -n "$tomorrow" ] && printf '%sT%s:00' "$tomorrow" "$schedule_value" || printf 'tomorrowT%s:00' "$schedule_value" ;;
+  esac
+}
+
+schedule_next_attempt() {
+  schedule_value="$1"; last_date="$2"; today="$(date +%F)"
+  clock_hm="${PANEL_V2_SCHEDULER_NOW_HM:-$(date +%H:%M)}"
+  current_hour="$(printf '%s' "${clock_hm%:*}" | sed 's/^0//')"; current_minute="$(printf '%s' "${clock_hm#*:}" | sed 's/^0//')"; [ -n "$current_hour" ] || current_hour=0; [ -n "$current_minute" ] || current_minute=0
+  schedule_hour="${schedule_value%:*}"; schedule_minute="${schedule_value#*:}"; schedule_hour="$(printf '%s' "$schedule_hour" | sed 's/^0//')"; schedule_minute="$(printf '%s' "$schedule_minute" | sed 's/^0//')"; [ -n "$schedule_hour" ] || schedule_hour=0; [ -n "$schedule_minute" ] || schedule_minute=0
+  if [ "$last_date" = "$today" ]; then
+    tomorrow_at_schedule "$schedule_value"
+  elif [ $((current_hour*60+current_minute)) -ge $((schedule_hour*60+schedule_minute)) ]; then
+    next_minute_at
+  else
+    printf '%sT%s:00' "$today" "$schedule_value"
+  fi
+}
+
+exclusions_scheduler() {
+  config="$1"; schedule_value="$(printf '%s' "$config" | jq -r '.schedule')"; last_date="$(printf '%s' "$config" | jq -r '.last_scheduled_date // ""')"
+  if [ -s "$EXCLUSIONS_SCHEDULER_FILE" ] && jq -e --arg schedule "$schedule_value" '.version == 1 and .schedule == $schedule and (.decision|type == "string")' "$EXCLUSIONS_SCHEDULER_FILE" >/dev/null 2>&1; then
+    cat "$EXCLUSIONS_SCHEDULER_FILE"
+  else
+    next_attempt="$(schedule_next_attempt "$schedule_value" "$last_date")"
+    jq -cn --arg schedule "$schedule_value" --arg last_date "$last_date" --arg next_attempt "$next_attempt" '{version:1,checked_at:null,schedule:$schedule,last_scheduled_date:(if $last_date=="" then null else $last_date end),decision:"awaiting_check",next_attempt_at:(if $next_attempt=="" then null else $next_attempt end),trigger:"scheduled",message:"Ожидание первой проверки cron"}'
+  fi
+}
+
 save_exclusions_state() {
   value="$1"; temp="$(mktemp "$EXCLUSIONS_DIR/state.XXXXXX")" || return 1
   printf '%s\n' "$value" > "$temp" || return 1
@@ -609,7 +654,7 @@ case "$ACTION" in
     ;;
   exclusions.sync.get)
     config="$(exclusions_state)" || error_json "$ACTION" STORAGE_ERROR 'Could not read exclusions settings' 'The exclusions storage is unavailable.' null 0 false
-    ok_json "$ACTION" "$(jq -cn --argjson config "$config" --argjson status "$(exclusions_status)" '{general:{url:$config.general_url},selective:{url:$config.selective_url},schedule:$config.schedule,status:$status}')"
+    ok_json "$ACTION" "$(jq -cn --argjson config "$config" --argjson status "$(exclusions_status)" --argjson scheduler "$(exclusions_scheduler "$config")" '{general:{url:$config.general_url},selective:{url:$config.selective_url},schedule:$config.schedule,status:$status,scheduler:$scheduler}')"
     ;;
   exclusions.sync.url.set)
     mode="$(printf '%s' "$REQUEST_BODY" | jq -r '.mode // empty')"
@@ -627,10 +672,30 @@ case "$ACTION" in
     schedule="$(printf '%s' "$REQUEST_BODY" | jq -r '.schedule // empty')"
     printf '%s' "$schedule" | grep -qE '^([01][0-9]|2[0-3]):[0-5][0-9]$' || error_json "$ACTION" INVALID_SCHEDULE 'Invalid daily time' 'Use HH:MM in router local time.' null 0 false
     config="$(exclusions_state)" || error_json "$ACTION" STORAGE_ERROR 'Could not read exclusions settings' 'The exclusions storage is unavailable.' null 0 false
-    updated="$(printf '%s' "$config" | jq -c --arg schedule "$schedule" '.schedule=$schedule')"
+    previous_schedule="$(printf '%s' "$config" | jq -r '.schedule')"
+    previous_last_date="$(printf '%s' "$config" | jq -r '.last_scheduled_date // ""')"
+    changed=false; [ "$schedule" = "$previous_schedule" ] || changed=true
+    if [ "$changed" = true ]; then
+      updated="$(printf '%s' "$config" | jq -c --arg schedule "$schedule" '.schedule=$schedule | .last_scheduled_date=null')"
+      resulting_last_date=''
+    else
+      updated="$config"; resulting_last_date="$previous_last_date"
+    fi
     save_exclusions_state "$updated" || error_json "$ACTION" STORAGE_ERROR 'Could not save schedule' 'The exclusions storage is unavailable.' null 0 false
-    record_user_event 'exclusions.schedule.save' 'Время синхронизации сохранено' success
-    ok_json "$ACTION" "$(jq -cn --arg schedule "$schedule" '{schedule:$schedule}')"
+    if [ "$changed" = true ]; then
+      rm -f "$EXCLUSIONS_SCHEDULER_FILE" "$EXCLUSIONS_SCHEDULER_EVENT_KEY_FILE" 2>/dev/null || true
+      decision=schedule_changed
+      label="Время синхронизации изменено: $previous_schedule → $schedule; дневной ограничитель сброшен"
+    else
+      decision=schedule_unchanged
+      label="Время синхронизации не изменилось: $schedule"
+    fi
+    next_attempt="$(schedule_next_attempt "$schedule" "$resulting_last_date")"
+    if [ "$changed" = true ]; then
+      event_extra="$(jq -cn --arg schedule "$schedule" --arg previous_schedule "$previous_schedule" --arg last_date "$previous_last_date" --arg decision "$decision" --arg next_attempt "$next_attempt" --arg trigger manual '{schedule:$schedule,previous_schedule:$previous_schedule,last_scheduled_date:(if $last_date=="" then null else $last_date end),decision:$decision,next_attempt_at:(if $next_attempt=="" then null else $next_attempt end),trigger:$trigger,daily_guard_reset:true}')"
+      record_user_event 'exclusions.schedule.save' "$label" success '' "$event_extra"
+    fi
+    ok_json "$ACTION" "$(jq -cn --arg schedule "$schedule" --arg previous_schedule "$previous_schedule" --arg decision "$decision" --arg next_attempt "$next_attempt" --argjson changed "$changed" '{schedule:$schedule,previous_schedule:$previous_schedule,changed:$changed,decision:$decision,next_attempt_at:$next_attempt}')"
     ;;
   exclusions.sync.start|exclusions.sync.clear|exclusions.clear.start)
     task=sync

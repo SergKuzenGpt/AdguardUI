@@ -79,6 +79,8 @@ export PANEL_V2_STATE_DIR="$TEST_ROOT/state"
 export ADGUARD_VPN_CLI="$TEST_ROOT/fake-cli/adguardvpn-cli"
 export PANEL_V2_CURL="$TEST_ROOT/fake-cli/curl"
 export PANEL_V2_URL_HELPER="$URL_HELPER"
+export PANEL_V2_SCHEDULER_FILE="$TEST_ROOT/scheduler.json"
+export PANEL_V2_SCHEDULER_EVENT_KEY_FILE="$TEST_ROOT/scheduler-event-key"
 export FAKE_CLI_DIR="$TEST_ROOT/fake-cli"
 export FAKE_SOURCE_FILE="$TEST_ROOT/source.txt"
 export FAKE_CURL_LOG="$TEST_ROOT/curl-urls.txt"
@@ -140,6 +142,12 @@ printf 'fixture: verified empty second diff\n' >&2
 
 today="$(date +%F)"
 state_temp="$TEST_ROOT/state/exclusions/state.schedule.json"
+jq '.schedule="23:59" | .last_scheduled_date=null' "$TEST_ROOT/state/exclusions/state.json" > "$state_temp"
+mv "$state_temp" "$TEST_ROOT/state/exclusions/state.json"
+[ -z "$(PANEL_V2_SCHEDULER_NOW_HM=12:00 "$WORKER" scheduled)" ]
+jq -e --arg today "$today" '.decision == "waiting_time" and .schedule == "23:59" and .next_attempt_at == ($today + "T23:59:00")' "$PANEL_V2_SCHEDULER_FILE" >/dev/null
+printf 'fixture: verified future schedule waits\n' >&2
+
 jq '.schedule="00:00" | .last_scheduled_date=null' "$TEST_ROOT/state/exclusions/state.json" > "$state_temp"
 mv "$state_temp" "$TEST_ROOT/state/exclusions/state.json"
 export FAKE_CLI_DELAY=2
@@ -148,6 +156,12 @@ printf '%s' "$manual_busy" | jq -e '.accepted == true' >/dev/null
 scheduled_busy="$($WORKER scheduled)"
 printf '%s' "$scheduled_busy" | jq -e '.accepted == false and .already_running == true' >/dev/null
 [ "$(jq -r '.last_scheduled_date // empty' "$TEST_ROOT/state/exclusions/state.json")" = '' ]
+jq -e '.decision == "deferred_busy" and .schedule == "00:00" and .next_attempt_at != null and .checked_at != null' "$PANEL_V2_SCHEDULER_FILE" >/dev/null
+busy_events_before="$(grep -h -c '"decision":"deferred_busy"' "$TEST_ROOT/state"/activity-????-??-??.jsonl || true)"
+scheduled_busy_repeat="$($WORKER scheduled)"
+printf '%s' "$scheduled_busy_repeat" | jq -e '.accepted == false and .already_running == true' >/dev/null
+busy_events_after="$(grep -h -c '"decision":"deferred_busy"' "$TEST_ROOT/state"/activity-????-??-??.jsonl || true)"
+[ "$busy_events_before" = "$busy_events_after" ]
 wait_for_idle
 
 export FAKE_CLI_DELAY=0
@@ -158,6 +172,11 @@ wait_for_idle
 printf '%s' "$status" | jq -e '.last_job.result == "success" and .last_job.trigger == "scheduled"' >/dev/null
 scheduled_job="$(printf '%s' "$status" | jq -r '.last_job.job_id')"
 [ -z "$($WORKER scheduled)" ]
+jq -e '.decision == "already_completed" and .last_scheduled_date == $today and .next_attempt_at != null' --arg today "$today" "$PANEL_V2_SCHEDULER_FILE" >/dev/null
+completed_events_before="$(grep -h -c '"decision":"already_completed"' "$TEST_ROOT/state"/activity-????-??-??.jsonl || true)"
+[ -z "$($WORKER scheduled)" ]
+completed_events_after="$(grep -h -c '"decision":"already_completed"' "$TEST_ROOT/state"/activity-????-??-??.jsonl || true)"
+[ "$completed_events_before" = "$completed_events_after" ]
 after_repeat="$($WORKER status)"
 [ "$(printf '%s' "$after_repeat" | jq -r '.last_job.job_id')" = "$scheduled_job" ]
 grep -E '"event":"exclusions.sync".*"trigger":"scheduled"' "$TEST_ROOT/state"/activity-????-??-??.jsonl >/dev/null

@@ -18,14 +18,20 @@ if (-not [System.Net.IPAddress]::TryParse($RouterHost, [ref]$ipAddress) -or $ipA
 $root = $PSScriptRoot
 $cronInitPath = Join-Path $root 'panel/backend/adguard-vpn-panel-crond'
 if (-not (Test-Path -LiteralPath $cronInitPath -PathType Leaf)) { throw "Missing scheduler init script: $cronInitPath" }
+$cronTabHelperPath = Join-Path $root 'panel/backend/adguard-vpn-panel-crontab'
+if (-not (Test-Path -LiteralPath $cronTabHelperPath -PathType Leaf)) { throw "Missing scheduler crontab helper: $cronTabHelperPath" }
 $cronInitSource = [IO.File]::ReadAllText($cronInitPath).Replace("`r`n", "`n").Replace("`r", "`n")
+$cronTabHelperSource = [IO.File]::ReadAllText($cronTabHelperPath).Replace("`r`n", "`n").Replace("`r", "`n")
 $bash = Get-Command bash -ErrorAction SilentlyContinue
 $bashPath = if ($bash) { $bash.Source } elseif (Test-Path -LiteralPath 'C:\Program Files\Git\bin\bash.exe') { 'C:\Program Files\Git\bin\bash.exe' } else { $null }
 if ($bashPath) {
   $cronInitSource | & $bashPath -n -
   if ($LASTEXITCODE -ne 0) { throw 'Local scheduler init script syntax check failed.' }
+  $cronTabHelperSource | & $bashPath -n -
+  if ($LASTEXITCODE -ne 0) { throw 'Local scheduler crontab helper syntax check failed.' }
 }
 $cronInitEncoded = [Convert]::ToBase64String([Text.UTF8Encoding]::new($false).GetBytes($cronInitSource))
+$cronTabHelperEncoded = [Convert]::ToBase64String([Text.UTF8Encoding]::new($false).GetBytes($cronTabHelperSource))
 
 $remote = @'
 #!/opt/bin/sh
@@ -64,6 +70,7 @@ command -v jq >/dev/null 2>&1 || { echo 'ERROR: jq installation failed.' >&2; ex
 command -v timeout >/dev/null 2>&1 || { echo 'ERROR: coreutils-timeout installation failed.' >&2; exit 5; }
 command -v curl >/dev/null 2>&1 || { echo 'ERROR: curl installation failed.' >&2; exit 6; }
 [ -x /opt/bin/busybox ] || { echo 'ERROR: /opt/bin/busybox is unavailable.' >&2; exit 7; }
+[ -x /opt/bin/sh ] || { echo 'ERROR: /opt/bin/sh is unavailable.' >&2; exit 7; }
 /opt/bin/busybox --list | grep -Fx crond >/dev/null || { echo 'ERROR: BusyBox crond applet is unavailable.' >&2; exit 7; }
 /opt/bin/busybox --list | grep -Fx crontab >/dev/null || { echo 'ERROR: BusyBox crontab applet is unavailable.' >&2; exit 7; }
 
@@ -71,15 +78,19 @@ mkdir -p /opt/etc/lighttpd /opt/share/www/cgi-bin /opt/share/www/vpn-panel/asset
 
 # Keep unrelated user cron jobs intact; the deployed worker decides whether the
 # current minute matches the configurable time.
-CRON_MARKER='# adguard-vpn-panel-v2-exclusions'
-CRON_JOB='* * * * * /opt/share/www/cgi-bin/exclusions-sync.sh scheduled >/dev/null 2>&1 # adguard-vpn-panel-v2-exclusions'
 CRON_TMP="$(mktemp /tmp/adguard-vpn-panel-v2.cron.XXXXXX)"
 CRON_CANDIDATE="$(mktemp /tmp/adguard-vpn-panel-v2.crond.XXXXXX)"
+CRON_HELPER="$(mktemp /tmp/adguard-vpn-panel-v2.crontab.XXXXXX)"
 base64 -d > "$CRON_CANDIDATE" <<'PANEL_V2_CROND'
 __CRON_INIT_BASE64__
 PANEL_V2_CROND
+base64 -d > "$CRON_HELPER" <<'PANEL_V2_CRONTAB'
+__CRON_TAB_HELPER_BASE64__
+PANEL_V2_CRONTAB
 chmod 755 "$CRON_CANDIDATE"
+chmod 755 "$CRON_HELPER"
 /opt/bin/sh -n "$CRON_CANDIDATE"
+/opt/bin/sh -n "$CRON_HELPER"
 
 STAMP="$(date +%Y%m%d-%H%M%S)-$$"
 CRON_TAB_BACKUP="$BACKUP_DIR/crontab-root-$STAMP"
@@ -95,12 +106,13 @@ if [ -f "$CRON_INIT" ]; then
 fi
 
 CRON_WAS_RUNNING=false
-if "$CRON_CANDIDATE" status >/dev/null 2>&1; then
+CRON_STATUS="$("$CRON_CANDIDATE" status 2>&1)" && CRON_STATUS_RC=0 || CRON_STATUS_RC=$?
+if [ "$CRON_STATUS_RC" -eq 0 ]; then
   CRON_WAS_RUNNING=true
-elif pidof crond >/dev/null 2>&1; then
+elif printf '%s\n' "$CRON_STATUS" | grep -F 'Refusing to interfere with an unmanaged crond process:' >/dev/null; then
   echo 'ERROR: an unmanaged crond process is running; it was not changed.' >&2
-  "$CRON_CANDIDATE" status >&2 || true
-  rm -f "$CRON_TMP" "$CRON_CANDIDATE"
+  printf '%s\n' "$CRON_STATUS" >&2
+  rm -f "$CRON_TMP" "$CRON_CANDIDATE" "$CRON_HELPER"
   exit 8
 fi
 
@@ -121,28 +133,25 @@ configure_scheduler() {
     CRON_INIT_CREATED=true
   fi
   if ! cmp -s "$CRON_CANDIDATE" "$CRON_INIT" 2>/dev/null; then
-    CRON_INSTALL_TMP="$(mktemp /opt/etc/init.d/.S20adguard-vpn-panel-crond.XXXXXX)"
-    cp "$CRON_CANDIDATE" "$CRON_INSTALL_TMP"
-    chmod 755 "$CRON_INSTALL_TMP"
-    mv "$CRON_INSTALL_TMP" "$CRON_INIT"
+    CRON_INSTALL_TMP="$(mktemp /opt/etc/init.d/.S20adguard-vpn-panel-crond.XXXXXX)" || return 1
+    cp "$CRON_CANDIDATE" "$CRON_INSTALL_TMP" || { rm -f "$CRON_INSTALL_TMP"; return 1; }
+    chmod 755 "$CRON_INSTALL_TMP" || { rm -f "$CRON_INSTALL_TMP"; return 1; }
+    mv "$CRON_INSTALL_TMP" "$CRON_INIT" || { rm -f "$CRON_INSTALL_TMP"; return 1; }
   fi
-  (grep -vF "$CRON_MARKER" "$CRON_TAB_BACKUP" || true) > "$CRON_TMP"
-  printf '%s\n' "$CRON_JOB" >> "$CRON_TMP"
-  /opt/bin/busybox crontab -c "$CRON_DIR" "$CRON_TMP"
-  "$CRON_INIT" restart
-  "$CRON_INIT" status
-  installed="$(/opt/bin/busybox crontab -c "$CRON_DIR" -l 2>/dev/null)"
-  [ "$(printf '%s\n' "$installed" | grep -Fc "$CRON_MARKER")" -eq 1 ]
-  printf '%s\n' "$installed" | grep -Fx "$CRON_JOB" >/dev/null
+  "$CRON_HELPER" build "$CRON_TAB_BACKUP" "$CRON_TMP" || return 1
+  /opt/bin/busybox crontab -c "$CRON_DIR" "$CRON_TMP" || return 1
+  "$CRON_INIT" restart || return 1
+  "$CRON_INIT" status || return 1
+  "$CRON_HELPER" verify "$CRON_DIR/root" || return 1
 }
 
 if ! configure_scheduler; then
   rollback_scheduler
-  rm -f "$CRON_TMP" "$CRON_CANDIDATE"
+  rm -f "$CRON_TMP" "$CRON_CANDIDATE" "$CRON_HELPER"
   echo 'ERROR: BusyBox scheduler configuration failed and was rolled back.' >&2
   exit 8
 fi
-rm -f "$CRON_TMP" "$CRON_CANDIDATE"
+rm -f "$CRON_TMP" "$CRON_CANDIDATE" "$CRON_HELPER"
 echo "Scheduler backup: $CRON_TAB_BACKUP"
 [ -z "$CRON_INIT_BACKUP" ] || echo "Scheduler init backup: $CRON_INIT_BACKUP"
 
@@ -248,7 +257,7 @@ echo 'Installed and verified: lighttpd, lighttpd-mod-cgi, jq, coreutils-timeout,
 echo 'Next: run 2-deploy-panel-v2.cmd or 2-deploy-panel-v2.ps1.'
 '@
 
-$remote = $remote.Replace('__ROUTER_BIND__', $RouterHost).Replace('__CRON_INIT_BASE64__', $cronInitEncoded)
+$remote = $remote.Replace('__ROUTER_BIND__', $RouterHost).Replace('__CRON_INIT_BASE64__', $cronInitEncoded).Replace('__CRON_TAB_HELPER_BASE64__', $cronTabHelperEncoded)
 # The here-string follows the local Windows line-ending convention.  Some
 # Entware /opt/bin/sh builds treat the trailing CR in `set -eu\r` as an
 # invalid option, so always send the remote script with Unix line endings.
