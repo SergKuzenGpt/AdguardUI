@@ -109,3 +109,14 @@ Get-Content -Raw -Encoding UTF8 .\diagnostics\runner-probe.sh |
 ```
 
 Скрипт вызывает только `status` и чтение режима исключений, ничего не меняет.
+
+## Формат `site-exclusions show`
+
+Если синхронизация URL-списков сообщает о нераспознанном формате `show`, передайте точный вывод CLI:
+
+```powershell
+((Get-Content -Raw -Encoding UTF8 .\diagnostics\exclusions-show-probe.sh) -replace "`r`n", "`n") |
+  ssh -T -p 1992 admin@192.168.7.7 "exe sh"
+```
+
+Скрипт только читает General и Selective через `site-exclusions show`; он не меняет VPN, списки, настройки или файлы роутера.

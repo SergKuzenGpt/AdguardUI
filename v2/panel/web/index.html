@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AdGuard VPN Panel v2.0.0</title>
+  <title>AdGuard VPN Panel v2.1.3</title>
   <link id="favicon" rel="icon" href="/vpn-panel/favicon.ico" sizes="any">
   <script>try{const cb=Date.now(),r=document.documentElement,s=JSON.parse(localStorage.getItem('adguardVpnPanelV2Appearance')),d=innerWidth<=640?s?.mobile:s?.desktop;r.style.setProperty('--poster-url',`url("/vpn-panel/assets/anime-poster.webp?v=${cb}")`);document.querySelector('#favicon').href=`/vpn-panel/favicon.ico?v=${cb}`;if(d){r.style.setProperty('--panel-opacity',d.panelOpacity);r.style.setProperty('--bg-size',d.bgSize+'%');r.style.setProperty('--bg-pos-x',d.bgPosX+'%');r.style.setProperty('--bg-pos-y',d.bgPosY+'%')}}catch(e){}</script>
   <link rel="stylesheet" href="/vpn-panel/style.css">
 </head>
 <body>
   <div class="app">
-    <div class="app-header"><h1>AdGuard VPN Panel v2.0.0</h1><div class="header-actions"><button id="btnLogin" class="small-btn">Войти</button><button id="btnDiagnostics" class="small-btn">Диагностика</button></div></div>
+    <div class="app-header"><h1>AdGuard VPN Panel v2.1.3</h1><div class="header-actions"><button id="btnLogin" class="small-btn">Войти</button><button id="btnExclusions" class="small-btn">Списки исключений</button><button id="btnDiagnostics" class="small-btn">Диагностика</button></div></div>
 
     <section class="panel">
       <div class="panel-title">Состояние</div>
@@ -70,6 +70,24 @@
         <p id="loginHint" class="login-hint">Получаем ссылку для входа…</p>
         <a id="loginLink" class="login-link hidden" target="_blank" rel="noopener noreferrer">Открыть страницу входа</a>
         <p id="loginExpires" class="login-expires"></p>
+      </section>
+    </div>
+    <div id="exclusionsModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="exclusionsTitle">
+      <div class="modal-backdrop" data-close-exclusions></div>
+      <section class="modal-content exclusions-content">
+        <div class="panel-header"><div id="exclusionsTitle" class="panel-title no-margin">Списки исключений</div><button id="btnCloseExclusions" class="small-btn">Закрыть</button></div>
+        <div class="exclusions-toolbar">
+          <button id="btnExclusionsSync">Обновить сейчас</button>
+          <div class="exclusions-schedule"><label>Ежедневно в<input id="exclusionsSchedule" type="time" value="05:00"></label><button id="btnSaveExclusionsSchedule" class="small-btn">Сохранить</button></div>
+        </div>
+        <div id="exclusionsTaskStatus" class="exclusions-status hidden" role="status" aria-live="polite">
+          <div class="exclusions-task-heading"><strong id="exclusionsTaskTitle"></strong><span id="exclusionsTaskStats"></span></div>
+          <div id="exclusionsTaskMessage" class="exclusions-task-message"></div>
+          <div id="exclusionsProgress" class="exclusions-progress hidden"><span id="exclusionsProgressBar"></span></div>
+        </div>
+        <section class="exclusion-mode"><div class="exclusion-mode-title"><h3>General</h3><span id="generalExclusionsState" class="exclusion-state">Не настроен</span></div><label>URL источника<input id="generalExclusionsUrl" type="url" inputmode="url" placeholder="https://example.org/general.txt"></label><button id="btnSaveGeneralUrl" class="small-btn">Сохранить</button><div id="generalExclusionsSummary" class="exclusion-summary">URL не задан.</div></section>
+        <section class="exclusion-mode"><div class="exclusion-mode-title"><h3>Selective</h3><span id="selectiveExclusionsState" class="exclusion-state">Не настроен</span></div><label>URL источника<input id="selectiveExclusionsUrl" type="url" inputmode="url" placeholder="https://example.org/selective.txt"></label><button id="btnSaveSelectiveUrl" class="small-btn">Сохранить</button><div id="selectiveExclusionsSummary" class="exclusion-summary">URL не задан.</div></section>
+        <div class="exclusions-danger-zone"><button id="btnClearExclusions" class="danger">Очистить списки CLI</button></div>
       </section>
     </div>
   </div>

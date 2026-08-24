@@ -15,6 +15,18 @@ if (-not [System.Net.IPAddress]::TryParse($RouterHost, [ref]$ipAddress) -or $ipA
   throw 'RouterHost must be an IPv4 address because it is used as server.bind in lighttpd.conf.'
 }
 
+$root = $PSScriptRoot
+$cronInitPath = Join-Path $root 'panel/backend/adguard-vpn-panel-crond'
+if (-not (Test-Path -LiteralPath $cronInitPath -PathType Leaf)) { throw "Missing scheduler init script: $cronInitPath" }
+$cronInitSource = [IO.File]::ReadAllText($cronInitPath).Replace("`r`n", "`n").Replace("`r", "`n")
+$bash = Get-Command bash -ErrorAction SilentlyContinue
+$bashPath = if ($bash) { $bash.Source } elseif (Test-Path -LiteralPath 'C:\Program Files\Git\bin\bash.exe') { 'C:\Program Files\Git\bin\bash.exe' } else { $null }
+if ($bashPath) {
+  $cronInitSource | & $bashPath -n -
+  if ($LASTEXITCODE -ne 0) { throw 'Local scheduler init script syntax check failed.' }
+}
+$cronInitEncoded = [Convert]::ToBase64String([Text.UTF8Encoding]::new($false).GetBytes($cronInitSource))
+
 $remote = @'
 #!/opt/bin/sh
 set -eu
@@ -22,9 +34,13 @@ PATH=/opt/bin:/opt/sbin:/bin:/sbin:/usr/bin:/usr/sbin
 ROUTER_BIND="__ROUTER_BIND__"
 CONFIG=/opt/etc/lighttpd/lighttpd.conf
 INIT=/opt/etc/init.d/S80lighttpd
+CRON_INIT=/opt/etc/init.d/S20adguard-vpn-panel-crond
+CRON_DIR=/opt/var/spool/cron/crontabs
+BACKUP_DIR=/opt/var/adguard-vpn-panel-v2-backups
 STATE_DIR=/opt/var/adguard-vpn-panel-v2
 CONFIG_CREATED=false
 INIT_CREATED=false
+CRON_INIT_CREATED=false
 
 command -v opkg >/dev/null 2>&1
 [ -x /opt/bin/adguardvpn-cli ] || { echo 'ERROR: adguardvpn-cli is not installed.' >&2; exit 2; }
@@ -34,19 +50,101 @@ MISSING_PACKAGES=''
 opkg list-installed 2>/dev/null | grep -q '^lighttpd-mod-cgi ' || MISSING_PACKAGES="$MISSING_PACKAGES lighttpd-mod-cgi"
 command -v jq >/dev/null 2>&1 || MISSING_PACKAGES="$MISSING_PACKAGES jq"
 command -v timeout >/dev/null 2>&1 || MISSING_PACKAGES="$MISSING_PACKAGES coreutils-timeout"
+command -v curl >/dev/null 2>&1 || MISSING_PACKAGES="$MISSING_PACKAGES curl"
 
 if [ -n "$MISSING_PACKAGES" ]; then
   echo "Installing missing packages:$MISSING_PACKAGES"
   opkg update
   opkg install $MISSING_PACKAGES
 else
-  echo 'Required lighttpd, CGI, jq, and timeout packages are already available.'
+  echo 'Required lighttpd, CGI, jq, timeout, and curl packages are already available.'
 fi
 
 command -v jq >/dev/null 2>&1 || { echo 'ERROR: jq installation failed.' >&2; exit 4; }
 command -v timeout >/dev/null 2>&1 || { echo 'ERROR: coreutils-timeout installation failed.' >&2; exit 5; }
+command -v curl >/dev/null 2>&1 || { echo 'ERROR: curl installation failed.' >&2; exit 6; }
+[ -x /opt/bin/busybox ] || { echo 'ERROR: /opt/bin/busybox is unavailable.' >&2; exit 7; }
+/opt/bin/busybox --list | grep -Fx crond >/dev/null || { echo 'ERROR: BusyBox crond applet is unavailable.' >&2; exit 7; }
+/opt/bin/busybox --list | grep -Fx crontab >/dev/null || { echo 'ERROR: BusyBox crontab applet is unavailable.' >&2; exit 7; }
 
-mkdir -p /opt/etc/lighttpd /opt/share/www/cgi-bin /opt/share/www/vpn-panel/assets /opt/var "$STATE_DIR" /opt/etc/init.d
+mkdir -p /opt/etc/lighttpd /opt/share/www/cgi-bin /opt/share/www/vpn-panel/assets /opt/var "$STATE_DIR" /opt/etc/init.d "$CRON_DIR" "$BACKUP_DIR"
+
+# Keep unrelated user cron jobs intact; the deployed worker decides whether the
+# current minute matches the configurable time.
+CRON_MARKER='# adguard-vpn-panel-v2-exclusions'
+CRON_JOB='* * * * * /opt/share/www/cgi-bin/exclusions-sync.sh scheduled >/dev/null 2>&1 # adguard-vpn-panel-v2-exclusions'
+CRON_TMP="$(mktemp /tmp/adguard-vpn-panel-v2.cron.XXXXXX)"
+CRON_CANDIDATE="$(mktemp /tmp/adguard-vpn-panel-v2.crond.XXXXXX)"
+base64 -d > "$CRON_CANDIDATE" <<'PANEL_V2_CROND'
+__CRON_INIT_BASE64__
+PANEL_V2_CROND
+chmod 755 "$CRON_CANDIDATE"
+/opt/bin/sh -n "$CRON_CANDIDATE"
+
+STAMP="$(date +%Y%m%d-%H%M%S)-$$"
+CRON_TAB_BACKUP="$BACKUP_DIR/crontab-root-$STAMP"
+/opt/bin/busybox crontab -c "$CRON_DIR" -l > "$CRON_TAB_BACKUP" 2>/dev/null || : > "$CRON_TAB_BACKUP"
+CRON_INIT_BACKUP=''
+CRON_INIT_EXISTED=false
+if [ -f "$CRON_INIT" ]; then
+  CRON_INIT_EXISTED=true
+  if ! cmp -s "$CRON_CANDIDATE" "$CRON_INIT"; then
+    CRON_INIT_BACKUP="$BACKUP_DIR/S20adguard-vpn-panel-crond-$STAMP"
+    cp "$CRON_INIT" "$CRON_INIT_BACKUP"
+  fi
+fi
+
+CRON_WAS_RUNNING=false
+if "$CRON_CANDIDATE" status >/dev/null 2>&1; then
+  CRON_WAS_RUNNING=true
+elif pidof crond >/dev/null 2>&1; then
+  echo 'ERROR: an unmanaged crond process is running; it was not changed.' >&2
+  "$CRON_CANDIDATE" status >&2 || true
+  rm -f "$CRON_TMP" "$CRON_CANDIDATE"
+  exit 8
+fi
+
+rollback_scheduler() {
+  echo 'Rolling back scheduler configuration...' >&2
+  "$CRON_CANDIDATE" stop >/dev/null 2>&1 || true
+  /opt/bin/busybox crontab -c "$CRON_DIR" "$CRON_TAB_BACKUP" >/dev/null 2>&1 || true
+  if [ "$CRON_INIT_EXISTED" = true ]; then
+    [ -n "$CRON_INIT_BACKUP" ] && cp "$CRON_INIT_BACKUP" "$CRON_INIT" || true
+  else
+    rm -f "$CRON_INIT"
+  fi
+  [ "$CRON_WAS_RUNNING" = true ] && "$CRON_CANDIDATE" start >/dev/null 2>&1 || true
+}
+
+configure_scheduler() {
+  if [ ! -f "$CRON_INIT" ]; then
+    CRON_INIT_CREATED=true
+  fi
+  if ! cmp -s "$CRON_CANDIDATE" "$CRON_INIT" 2>/dev/null; then
+    CRON_INSTALL_TMP="$(mktemp /opt/etc/init.d/.S20adguard-vpn-panel-crond.XXXXXX)"
+    cp "$CRON_CANDIDATE" "$CRON_INSTALL_TMP"
+    chmod 755 "$CRON_INSTALL_TMP"
+    mv "$CRON_INSTALL_TMP" "$CRON_INIT"
+  fi
+  (grep -vF "$CRON_MARKER" "$CRON_TAB_BACKUP" || true) > "$CRON_TMP"
+  printf '%s\n' "$CRON_JOB" >> "$CRON_TMP"
+  /opt/bin/busybox crontab -c "$CRON_DIR" "$CRON_TMP"
+  "$CRON_INIT" restart
+  "$CRON_INIT" status
+  installed="$(/opt/bin/busybox crontab -c "$CRON_DIR" -l 2>/dev/null)"
+  [ "$(printf '%s\n' "$installed" | grep -Fc "$CRON_MARKER")" -eq 1 ]
+  printf '%s\n' "$installed" | grep -Fx "$CRON_JOB" >/dev/null
+}
+
+if ! configure_scheduler; then
+  rollback_scheduler
+  rm -f "$CRON_TMP" "$CRON_CANDIDATE"
+  echo 'ERROR: BusyBox scheduler configuration failed and was rolled back.' >&2
+  exit 8
+fi
+rm -f "$CRON_TMP" "$CRON_CANDIDATE"
+echo "Scheduler backup: $CRON_TAB_BACKUP"
+[ -z "$CRON_INIT_BACKUP" ] || echo "Scheduler init backup: $CRON_INIT_BACKUP"
 
 if [ -f "$CONFIG" ]; then
   if grep -R 'cgi.assign' /opt/etc/lighttpd >/dev/null 2>&1; then
@@ -139,18 +237,18 @@ fi
 
 "$INIT" restart
 "$INIT" status
-if [ "$CONFIG_CREATED" = true ] || [ "$INIT_CREATED" = true ]; then
+if [ "$CONFIG_CREATED" = true ] || [ "$INIT_CREATED" = true ] || [ "$CRON_INIT_CREATED" = true ]; then
   echo 'ACTION REQUIRED: from the native Keenetic CLI, run: system configuration save'
 else
   echo 'No new Keenetic configuration files were created; system configuration save is not required.'
 fi
 
 echo '===== Panel v2 preparation complete ====='
-echo 'Installed and verified: lighttpd, lighttpd-mod-cgi, jq, coreutils-timeout.'
+echo 'Installed and verified: lighttpd, lighttpd-mod-cgi, jq, coreutils-timeout, curl, and managed BusyBox crond.'
 echo 'Next: run 2-deploy-panel-v2.cmd or 2-deploy-panel-v2.ps1.'
 '@
 
-$remote = $remote.Replace('__ROUTER_BIND__', $RouterHost)
+$remote = $remote.Replace('__ROUTER_BIND__', $RouterHost).Replace('__CRON_INIT_BASE64__', $cronInitEncoded)
 # The here-string follows the local Windows line-ending convention.  Some
 # Entware /opt/bin/sh builds treat the trailing CR in `set -eu\r` as an
 # invalid option, so always send the remote script with Unix line endings.

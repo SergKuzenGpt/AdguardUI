@@ -7,8 +7,8 @@ const countriesLc = Object.fromEntries(Object.entries(countryTranslations).map((
 const citiesLc = Object.fromEntries(Object.entries(cityTranslations).map(([key, value]) => [key.toLowerCase(), value]));
 const regionNames = typeof Intl.DisplayNames === 'function' ? new Intl.DisplayNames(['ru'], { type: 'region' }) : null;
 
-const state = { locations: [], favorites: new Set(), filter: '', currentStatus: null, currentMode: null, recentActions: [], appearance: null, busy: false, toastTimer: null, loginTimer: null };
-const el = Object.fromEntries(['statusBadge','locationBadge','locationRow','locationLabel','modeText','locationsBody','recentPreview','recentActions','activityDay','btnDownloadActivity','btnClearActivity','toast','btnLogin','loginModal','btnCloseLogin','loginHint','loginLink','loginExpires','btnDiagnostics','diagnosticsModal','btnCloseDiagnostics','btnRefreshStatus','btnRefreshLocations','btnRefreshHealth','healthStatus','btnConnectLast','btnFastest','btnDisconnect','btnModeGeneral','btnModeSelective','btnClearFilter','filterInput','rangeOpacity','rangeBgSize','rangeBgX','rangeBgY','btnSaveAppearance','inputFilePoster','inputFileFavicon','btnUploadPoster','btnUploadFavicon'].map((id) => [id, q(id)]));
+const state = { locations: [], favorites: new Set(), filter: '', currentStatus: null, currentMode: null, recentActions: [], appearance: null, busy: false, toastTimer: null, loginTimer: null, exclusionsTimer: null, exclusionsJobId: null, exclusionsPollFailures: 0, exclusions: null };
+const el = Object.fromEntries(['statusBadge','locationBadge','locationRow','locationLabel','modeText','locationsBody','recentPreview','recentActions','activityDay','btnDownloadActivity','btnClearActivity','toast','btnLogin','loginModal','btnCloseLogin','loginHint','loginLink','loginExpires','btnDiagnostics','diagnosticsModal','btnCloseDiagnostics','btnExclusions','exclusionsModal','btnCloseExclusions','btnExclusionsSync','exclusionsSchedule','btnSaveExclusionsSchedule','exclusionsTaskStatus','exclusionsTaskTitle','exclusionsTaskStats','exclusionsTaskMessage','exclusionsProgress','exclusionsProgressBar','generalExclusionsUrl','selectiveExclusionsUrl','btnSaveGeneralUrl','btnSaveSelectiveUrl','generalExclusionsState','selectiveExclusionsState','generalExclusionsSummary','selectiveExclusionsSummary','btnClearExclusions','btnRefreshStatus','btnRefreshLocations','btnRefreshHealth','healthStatus','btnConnectLast','btnFastest','btnDisconnect','btnModeGeneral','btnModeSelective','btnClearFilter','filterInput','rangeOpacity','rangeBgSize','rangeBgX','rangeBgY','btnSaveAppearance','inputFilePoster','inputFileFavicon','btnUploadPoster','btnUploadFavicon'].map((id) => [id, q(id)]));
 
 const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[char]));
 const translateCountry = (value, iso) => countriesLc[String(value || '').trim().toLowerCase()] || regionNames?.of(iso || '') || value || '—';
@@ -48,9 +48,107 @@ function renderRecentActions() {
     return `<li class="recent-${escapeHtml(summary.result)}"><span class="recent-time">${escapeHtml(time)}</span><span class="recent-text"><strong>${escapeHtml(summary.label)}</strong>${escapeHtml(duration)}<details class="cli-output"><summary>Вывод CLI</summary><pre>${escapeHtml(rawCliOutput(item))}</pre></details></span></li>`;
   };
   const cliEntries = state.recentActions.filter((item) => item.kind === 'cli').slice().reverse();
-  el.recentActions.innerHTML = cliEntries.length ? cliEntries.map(renderCli).join('') : '<li class="recent-empty">Запусков CLI пока нет</li>';
+  const syncEntries = state.recentActions.filter((item) => item.kind === 'exclusions-sync').slice().reverse().map((item) => {
+    const detail = Object.fromEntries(Object.entries({ stage:item.stage, job_id:item.job_id, type:item.type, trigger:item.trigger, mode:item.mode, result:item.result, exit_code:item.exit_code, duration_ms:item.duration_ms, bytes:item.bytes, source_lines:item.source_lines, cli_lines:item.cli_lines, add:item.add, remove:item.remove, added:item.added, removed:item.removed, failed:item.failed, mode_errors:item.mode_errors, warnings:item.warnings, command_errors:item.command_errors, batch_size:item.batch_size, stdout:item.stdout, stderr:item.stderr }).filter(([, value]) => value != null && value !== ''));
+    const details = Object.keys(detail).length ? `<details class="cli-output"><summary>Детали</summary><pre>${escapeHtml(JSON.stringify(detail, null, 2))}</pre></details>` : '';
+    return `<li class="recent-${escapeHtml(item.result === 'partial' || (item.exit_code != null && Number(item.exit_code) !== 0) ? 'error' : 'success')}"><span class="recent-time">${escapeHtml(new Date(item.timestamp_ms).toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit' }))}</span><span class="recent-text"><strong>${escapeHtml(item.message || 'Синхронизация исключений')}</strong>${item.mode ? ` · ${escapeHtml(modeLabel(item.mode))}` : ''}${item.duration_ms ? ` · ${Math.ceil(Number(item.duration_ms) / 1000)} сек` : ''}${details}</span></li>`;
+  });
+  const syncSummaryEntries = state.recentActions.filter((item) => item.kind === 'event' && item.event === 'exclusions.sync').slice().reverse().map((item) => `<li class="recent-${escapeHtml(item.result === 'success' ? 'success' : 'error')}"><span class="recent-time">${escapeHtml(new Date(item.timestamp_ms).toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit' }))}</span><span class="recent-text"><strong>${escapeHtml(item.label)}</strong>${item.trigger ? ` · ${escapeHtml(item.trigger === 'scheduled' ? 'По расписанию' : item.trigger === 'manual' ? 'Вручную' : item.trigger)}` : ''}</span></li>`);
+  const diagnosticEntries = [...cliEntries.map(renderCli), ...syncEntries, ...syncSummaryEntries];
+  el.recentActions.innerHTML = diagnosticEntries.length ? diagnosticEntries.join('') : '<li class="recent-empty">Запусков CLI пока нет</li>';
   const preview = state.recentActions.filter((item) => item.kind === 'event').slice().reverse().slice(0, 3);
   el.recentPreview.innerHTML = preview.length ? preview.map((item) => { const suffix = item.location ? `: ${locationLabel(item.location)}` : ''; return `<li class="recent-${escapeHtml(item.result || 'success')}"><span class="recent-time">${escapeHtml(new Date(item.timestamp_ms).toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit' }))}</span><span class="recent-text"><strong>${escapeHtml(item.label)}${escapeHtml(suffix)}</strong></span></li>`; }).join('') : '<li class="recent-empty">Действий пока нет</li>';
+}
+const exclusionsPhaseLabels = { queued:'В очереди', starting:'Запуск', downloading:'Загрузка', parsing_source:'Проверка источника', reading_cli:'Чтение CLI', diffing:'Расчёт изменений', adding:'Добавление', removing:'Удаление', retrying_add:'Повтор добавлений', retrying_remove:'Повтор удалений', verifying:'Проверка результата', clearing:'Очистка', mode_complete:'Режим завершён', mode_failed:'Ошибка режима' };
+const formatDateTime = (value) => value ? new Date(value).toLocaleString('ru-RU') : '';
+const exclusionsTriggerLabel = (trigger) => trigger === 'scheduled' ? 'По расписанию' : trigger === 'manual' ? 'Вручную' : trigger === 'legacy' ? 'Предыдущая версия' : '';
+function setExclusionsControls(active) {
+  const blocked = !!active || state.busy;
+  [el.btnExclusionsSync, el.btnClearExclusions, el.btnSaveGeneralUrl, el.btnSaveSelectiveUrl, el.btnSaveExclusionsSchedule].forEach((control) => { control.disabled = blocked; });
+  [el.generalExclusionsUrl, el.selectiveExclusionsUrl, el.exclusionsSchedule].forEach((control) => { control.disabled = blocked; });
+  el.btnExclusionsSync.textContent = active ? (active.state === 'queued' ? 'Запускаем…' : active.type === 'clear' ? 'Очистка…' : 'Обновление…') : 'Обновить сейчас';
+}
+function renderExclusionsTask(status) {
+  const active = status?.active_job; const last = status?.last_job;
+  setExclusionsControls(active);
+  if (!active && !last) { el.exclusionsTaskStatus.className = 'exclusions-status hidden'; return; }
+  el.exclusionsTaskStatus.className = 'exclusions-status';
+  if (active) {
+    const phase = exclusionsPhaseLabels[active.phase] || 'Выполнение'; const mode = active.mode ? modeLabel(active.mode) : '';
+    el.exclusionsTaskStatus.classList.add('active');
+    el.exclusionsTaskTitle.textContent = active.state === 'queued' ? 'Задача поставлена в очередь' : `${active.type === 'clear' ? 'Очистка' : 'Синхронизация'} выполняется`;
+    el.exclusionsTaskMessage.textContent = [exclusionsTriggerLabel(active.trigger), mode, phase].filter(Boolean).join(' · ') || active.message || '';
+    el.exclusionsTaskStats.textContent = `+${active.added || 0} · −${active.removed || 0} · не применено ${active.failed || 0}${active.mode_errors ? ` · ошибок режимов ${active.mode_errors}` : ''}${active.warnings ? ` · предупреждений ${active.warnings}` : ''}`;
+    const total = Number(active.total) || 0; const processed = Math.min(Number(active.processed) || 0, total || 0);
+    el.exclusionsProgress.className = `exclusions-progress${total ? '' : ' indeterminate'}`;
+    el.exclusionsProgressBar.style.width = total ? `${Math.round((processed / total) * 100)}%` : '35%';
+    el.exclusionsProgress.setAttribute('aria-label', total ? `${processed} из ${total}` : 'Выполняется');
+    if (total) el.exclusionsTaskMessage.textContent += ` · ${processed} из ${total}`;
+    return;
+  }
+  const success = last.result === 'success';
+  el.exclusionsTaskStatus.classList.add(success ? 'success' : 'error');
+  el.exclusionsTaskTitle.textContent = last.type === 'clear' ? (success ? 'Списки CLI очищены' : 'Очистка завершена не полностью') : (success ? 'Списки проверены и актуальны' : last.result === 'interrupted' ? 'Задача была прервана' : 'Синхронизация завершена с несовпадениями');
+  el.exclusionsTaskStats.textContent = `+${last.added || 0} · −${last.removed || 0} · не применено ${last.failed || 0}${last.mode_errors ? ` · ошибок режимов ${last.mode_errors}` : ''}${last.warnings ? ` · предупреждений ${last.warnings}` : ''}`;
+  el.exclusionsTaskMessage.textContent = [exclusionsTriggerLabel(last.trigger), last.message, formatDateTime(last.finished_at)].filter(Boolean).join(' · ');
+  el.exclusionsProgress.className = 'exclusions-progress hidden';
+  el.exclusionsProgressBar.style.width = '0';
+}
+function renderExclusionsMode(data, mode) {
+  const modeData = data?.status?.modes?.[mode] || {}; const item = modeData.last_attempt; const hasUrl = !!data?.[mode]?.url;
+  const stateEl = mode === 'general' ? el.generalExclusionsState : el.selectiveExclusionsState;
+  const summaryEl = mode === 'general' ? el.generalExclusionsSummary : el.selectiveExclusionsSummary;
+  stateEl.className = 'exclusion-state';
+  if (!item) {
+    stateEl.classList.toggle('hidden', hasUrl);
+    stateEl.textContent = hasUrl ? '' : 'Не настроен';
+    summaryEl.textContent = hasUrl ? '' : 'URL не задан — режим пропускается.';
+    return;
+  }
+  stateEl.classList.remove('hidden');
+  const view = {
+    synchronized:['Актуален','ready'],
+    mismatch:['Есть несовпадения','error'],
+    unverified:['Не удалось проверить','error'],
+    cleared:['CLI очищен','cleared']
+  }[modeData.state] || ['Не удалось проверить','error'];
+  stateEl.textContent = view[0]; stateEl.classList.add(view[1]);
+  const counts = [];
+  if (modeData.state !== 'synchronized' && item.message) counts.push(item.message);
+  if (item.source_lines != null) counts.push(`${item.source_lines} строк в источнике`);
+  if (item.cli_lines_after != null) counts.push(`${item.cli_lines_after} в CLI`);
+  counts.push(`+${item.added || 0}`, `−${item.removed || 0}`);
+  if (item.failed) counts.push(`не применено ${item.failed}`);
+  if (item.warnings) counts.push(`предупреждений ${item.warnings}`);
+  if (item.finished_at) counts.push(formatDateTime(item.finished_at));
+  summaryEl.textContent = counts.join(' · ');
+}
+function renderExclusions(data) {
+  state.exclusions = data;
+  el.generalExclusionsUrl.value = data?.general?.url || ''; el.selectiveExclusionsUrl.value = data?.selective?.url || ''; el.exclusionsSchedule.value = data?.schedule || '05:00';
+  renderExclusionsTask(data?.status);
+  renderExclusionsMode(data, 'general'); renderExclusionsMode(data, 'selective');
+}
+function stopExclusionsPolling() { window.clearTimeout(state.exclusionsTimer); state.exclusionsTimer = null; state.exclusionsJobId = null; state.exclusionsPollFailures = 0; }
+function scheduleExclusionsPoll(delay = 1000) { window.clearTimeout(state.exclusionsTimer); state.exclusionsTimer = window.setTimeout(pollExclusions, delay); }
+function startExclusionsPolling(jobId) { state.exclusionsJobId = jobId || state.exclusions?.status?.active_job?.job_id || null; state.exclusionsPollFailures = 0; scheduleExclusionsPoll(700); }
+async function pollExclusions() {
+  try {
+    const current = await api('exclusions.sync.get'); renderExclusions(current); state.exclusionsPollFailures = 0;
+    if (current.status?.active_job) { state.exclusionsJobId = current.status.active_job.job_id; scheduleExclusionsPoll(1000); return; }
+    stopExclusionsPolling();
+    await Promise.allSettled([refreshActivityDays(), refreshActivity(), refreshStatusAndMode()]);
+  } catch (error) {
+    state.exclusionsPollFailures += 1;
+    if (el.exclusionsTaskStatus && !el.exclusionsTaskStatus.classList.contains('hidden')) el.exclusionsTaskMessage.textContent = `Нет связи с панелью, повторяем запрос… (${state.exclusionsPollFailures})`;
+    scheduleExclusionsPoll(Math.min(5000, 1200 + state.exclusionsPollFailures * 500));
+  }
+}
+async function refreshExclusions() {
+  const data = await api('exclusions.sync.get'); renderExclusions(data);
+  if (data.status?.active_job) startExclusionsPolling(data.status.active_job.job_id);
+  else if (state.exclusionsTimer) stopExclusionsPolling();
+  return data;
 }
 function setBusy(value) {
   state.busy = value;
@@ -62,6 +160,7 @@ function updateSmartButtons() {
   el.btnDisconnect.disabled = !(state.currentStatus && state.currentStatus.connected);
   el.btnModeGeneral.classList.toggle('active-mode', state.currentMode?.value === 'general');
   el.btnModeSelective.classList.toggle('active-mode', state.currentMode?.value === 'selective');
+  setExclusionsControls(state.exclusions?.status?.active_job);
 }
 async function api(action, payload = {}) {
   const response = await fetch(API_URL, { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ action, ...payload }) });
@@ -174,6 +273,30 @@ function closeDiagnostics() { el.diagnosticsModal.classList.add('hidden'); el.bt
 el.btnCloseDiagnostics.addEventListener('click', closeDiagnostics);
 el.diagnosticsModal.querySelector('[data-close-diagnostics]').addEventListener('click', closeDiagnostics);
 document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !el.diagnosticsModal.classList.contains('hidden')) closeDiagnostics(); });
+function closeExclusions() { el.exclusionsModal.classList.add('hidden'); el.btnExclusions.focus(); }
+el.btnExclusions.addEventListener('click', async () => { el.exclusionsModal.classList.remove('hidden'); el.btnCloseExclusions.focus(); try { await refreshExclusions(); } catch (error) { showToast(error.message, 'error-toast', 3200); } });
+el.btnCloseExclusions.addEventListener('click', closeExclusions);
+el.exclusionsModal.querySelector('[data-close-exclusions]').addEventListener('click', closeExclusions);
+document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !el.exclusionsModal.classList.contains('hidden')) closeExclusions(); });
+async function saveExclusionsUrl(mode) { const input = mode === 'general' ? el.generalExclusionsUrl : el.selectiveExclusionsUrl; await api('exclusions.sync.url.set', { mode, url:input.value.trim() }); await refreshExclusions(); showToast(`URL ${modeLabel(mode)} сохранён`, 'success'); }
+el.btnSaveGeneralUrl.addEventListener('click', () => saveExclusionsUrl('general').catch((error) => showToast(error.message, 'error-toast', 3200)));
+el.btnSaveSelectiveUrl.addEventListener('click', () => saveExclusionsUrl('selective').catch((error) => showToast(error.message, 'error-toast', 3200)));
+el.btnSaveExclusionsSchedule.addEventListener('click', async () => { try { await api('exclusions.sync.schedule.set', { schedule:el.exclusionsSchedule.value }); await refreshExclusions(); showToast('Время синхронизации сохранено', 'success'); } catch (error) { showToast(error.message, 'error-toast', 3200); } });
+async function startExclusionsTask(action, type) {
+  el.btnExclusionsSync.disabled = true; el.btnClearExclusions.disabled = true;
+  if (type === 'sync') el.btnExclusionsSync.textContent = 'Запускаем…';
+  try {
+    const queued = await api(action);
+    if (state.exclusions && queued.status) renderExclusions({ ...state.exclusions, status:queued.status });
+    startExclusionsPolling(queued.job_id || queued.status?.active_job?.job_id);
+    showToast(queued.already_running ? 'Задача исключений уже выполняется' : type === 'clear' ? 'Очистка поставлена в очередь' : 'Синхронизация поставлена в очередь', queued.already_running ? 'info' : 'success');
+  } catch (error) {
+    setExclusionsControls(state.exclusions?.status?.active_job);
+    showToast(error.message, 'error-toast', 3200);
+  }
+}
+el.btnExclusionsSync.addEventListener('click', () => startExclusionsTask('exclusions.sync.start', 'sync'));
+el.btnClearExclusions.addEventListener('click', () => { if (window.confirm('Будут очищены списки исключений General и Selective в AdGuard VPN CLI. URL и расписание сохранятся.')) startExclusionsTask('exclusions.clear.start', 'clear'); });
 function closeLogin() { window.clearTimeout(state.loginTimer); state.loginTimer = null; el.loginModal.classList.add('hidden'); el.btnLogin.focus(); }
 function renderLogin(data) {
   const url = data?.login_url;
@@ -239,8 +362,10 @@ el.btnDownloadActivity.addEventListener('click', async () => {
   try {
     const data = await api('activity.list', { date: el.activityDay.value });
     const text = (data.entries || []).map((item) => item.kind === 'event'
-      ? `[${new Date(item.timestamp_ms).toISOString()}] EVENT: ${item.label}`
-      : [`[${new Date(item.timestamp_ms).toISOString()}] ${item.command}`, `exit=${item.exit_code}; duration_ms=${item.duration_ms}; truncated=${item.truncated}`, 'stdout:', item.stdout || '', 'stderr:', item.stderr || '', ''].join('\n')).join('\n');
+      ? `[${new Date(item.timestamp_ms).toISOString()}] EVENT${item.trigger ? ` [${item.trigger}]` : ''}: ${item.label}`
+      : item.kind === 'exclusions-sync'
+        ? `[${new Date(item.timestamp_ms).toISOString()}] EXCLUSIONS ${item.stage}${item.mode ? ` (${item.mode})` : ''}: ${item.message}\n${JSON.stringify(item)}\n`
+        : [`[${new Date(item.timestamp_ms).toISOString()}] ${item.command}`, `exit=${item.exit_code}; duration_ms=${item.duration_ms}; truncated=${item.truncated}`, 'stdout:', item.stdout || '', 'stderr:', item.stderr || '', ''].join('\n')).join('\n');
     const url = URL.createObjectURL(new Blob([text], { type:'text/plain;charset=utf-8' })); const link = document.createElement('a'); link.href = url; link.download = `adguard-vpn-cli-${data.day || el.activityDay.value}.log`; link.click(); URL.revokeObjectURL(url);
   } catch (error) { showToast(error.message, 'error-toast', 3200); }
 });
@@ -262,7 +387,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) sync
 (async () => {
   try { const appearance = await api('appearance.get'); applyAppearance(appearance.settings); }
   catch (error) { showToast(error.message, 'error-toast', 3200); }
-  const core = await Promise.allSettled([refreshStatusAndMode(), refreshLocations()]);
+  const core = await Promise.allSettled([refreshStatusAndMode(), refreshLocations(), refreshExclusions()]);
   const failedCore = core.find((result) => result.status === 'rejected');
   try { await refreshActivityDays(); await refreshActivity(); }
   catch (error) { showToast(error.message, 'error-toast', 3200); }

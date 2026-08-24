@@ -27,6 +27,16 @@ LOCK_DIR=/tmp/adguard-vpn-panel-v2.lock
 MAX_BODY_BYTES=3145728
 MAX_CAPTURE_BYTES=8192
 CLI_TIMEOUT_SECONDS=35
+EXCLUSIONS_DIR="$STATE_DIR/exclusions"
+EXCLUSIONS_STATE_FILE="$EXCLUSIONS_DIR/state.json"
+EXCLUSIONS_STATUS_FILE="$EXCLUSIONS_DIR/status.json"
+EXCLUSIONS_WORKER=/opt/share/www/cgi-bin/exclusions-sync.sh
+EXCLUSIONS_URL_HELPER="${PANEL_V2_URL_HELPER:-/opt/share/www/cgi-bin/exclusions-url.sh}"
+DEFAULT_GENERAL_URL='https://gist.githubusercontent.com/SergKuzenGpt/3bb2a7a239e7255e063e00ee5abcac80/raw/general.txt'
+DEFAULT_SELECTIVE_URL='https://gist.githubusercontent.com/SergKuzenGpt/0c1e0d1c765698b38b5539d7da973e78/raw/selective.txt'
+
+[ -r "$EXCLUSIONS_URL_HELPER" ] || { printf 'Status: 500 Internal Server Error\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nRequired URL helper is unavailable.\n'; exit 2; }
+. "$EXCLUSIONS_URL_HELPER"
 
 RUN_OUT=''
 RUN_ERR=''
@@ -536,6 +546,48 @@ location_key_from_request() {
   printf '%s' "$REQUEST_BODY" | jq -r '.location_key // empty'
 }
 
+exclusions_state() {
+  mkdir -p "$EXCLUSIONS_DIR" || return 1
+  if ! jq -e '.schedule and (.general_url|type == "string") and (.selective_url|type == "string")' "$EXCLUSIONS_STATE_FILE" >/dev/null 2>&1; then
+    initial="$(jq -cn --arg general "$DEFAULT_GENERAL_URL" --arg selective "$DEFAULT_SELECTIVE_URL" '{general_url:$general,selective_url:$selective,schedule:"05:00",last_scheduled_date:null}')" || return 1
+    save_exclusions_state "$initial" || return 1
+  fi
+  current="$(jq -c . "$EXCLUSIONS_STATE_FILE")" || return 1
+  normalized="$(exclusions_normalize_state_json "$current")" || return 1
+  [ "$normalized" = "$current" ] || save_exclusions_state "$normalized" || return 1
+  printf '%s' "$normalized"
+}
+
+exclusions_status() {
+  if [ -x "$EXCLUSIONS_WORKER" ]; then
+    worker_status="$("$EXCLUSIONS_WORKER" status 2>/dev/null || true)"
+    if [ -n "$worker_status" ] && printf '%s' "$worker_status" | jq -e '.version == 2 and (.modes|type == "object")' >/dev/null 2>&1; then
+      printf '%s' "$worker_status"
+      return 0
+    fi
+  fi
+  if [ -s "$EXCLUSIONS_STATUS_FILE" ] && jq -e '.version == 2' "$EXCLUSIONS_STATUS_FILE" >/dev/null 2>&1; then
+    cat "$EXCLUSIONS_STATUS_FILE"
+  else
+    printf '%s' '{"version":2,"active_job":null,"last_job":null,"modes":{"general":{},"selective":{}}}'
+  fi
+}
+
+save_exclusions_state() {
+  value="$1"; temp="$(mktemp "$EXCLUSIONS_DIR/state.XXXXXX")" || return 1
+  printf '%s\n' "$value" > "$temp" || return 1
+  chmod 600 "$temp" 2>/dev/null || true
+  mv "$temp" "$EXCLUSIONS_STATE_FILE"
+}
+
+start_exclusions_task() {
+  task="$1"
+  [ -x "$EXCLUSIONS_WORKER" ] || return 2
+  result="$("$EXCLUSIONS_WORKER" enqueue "$task" 2>/dev/null)" || return 2
+  printf '%s' "$result" | jq -e '(.accepted|type == "boolean") and (.status.version == 2)' >/dev/null 2>&1 || return 2
+  printf '%s' "$result"
+}
+
 require_prerequisites
 read_request
 
@@ -554,6 +606,37 @@ case "$ACTION" in
     new_data_file
     mode_data
     ok_json "$ACTION" "$(cat "$DATA_FILE")"
+    ;;
+  exclusions.sync.get)
+    config="$(exclusions_state)" || error_json "$ACTION" STORAGE_ERROR 'Could not read exclusions settings' 'The exclusions storage is unavailable.' null 0 false
+    ok_json "$ACTION" "$(jq -cn --argjson config "$config" --argjson status "$(exclusions_status)" '{general:{url:$config.general_url},selective:{url:$config.selective_url},schedule:$config.schedule,status:$status}')"
+    ;;
+  exclusions.sync.url.set)
+    mode="$(printf '%s' "$REQUEST_BODY" | jq -r '.mode // empty')"
+    url="$(printf '%s' "$REQUEST_BODY" | jq -r '.url // empty')"
+    case "$mode" in general|selective) ;; *) error_json "$ACTION" INVALID_MODE 'Invalid exclusion mode' 'Use general or selective.' null 0 false ;; esac
+    { [ -z "$url" ] || { [ "${#url}" -le 2048 ] && printf '%s' "$url" | grep -qE '^https?://[^[:space:]]+$'; }; } || error_json "$ACTION" INVALID_URL 'Invalid source URL' 'Use an HTTP or HTTPS URL without spaces.' null 0 false
+    url="$(exclusions_canonical_source_url "$url")" || error_json "$ACTION" INVALID_URL 'Invalid source URL' 'The source URL could not be normalized.' null 0 false
+    config="$(exclusions_state)" || error_json "$ACTION" STORAGE_ERROR 'Could not read exclusions settings' 'The exclusions storage is unavailable.' null 0 false
+    updated="$(printf '%s' "$config" | jq -c --arg mode "$mode" --arg url "$url" '.[$mode + "_url"]=$url')"
+    save_exclusions_state "$updated" || error_json "$ACTION" STORAGE_ERROR 'Could not save source URL' 'The exclusions storage is unavailable.' null 0 false
+    record_user_event 'exclusions.url.save' "URL сохранён: $mode" success
+    ok_json "$ACTION" "$(jq -cn --arg mode "$mode" --arg url "$url" '{mode:$mode,url:$url}')"
+    ;;
+  exclusions.sync.schedule.set)
+    schedule="$(printf '%s' "$REQUEST_BODY" | jq -r '.schedule // empty')"
+    printf '%s' "$schedule" | grep -qE '^([01][0-9]|2[0-3]):[0-5][0-9]$' || error_json "$ACTION" INVALID_SCHEDULE 'Invalid daily time' 'Use HH:MM in router local time.' null 0 false
+    config="$(exclusions_state)" || error_json "$ACTION" STORAGE_ERROR 'Could not read exclusions settings' 'The exclusions storage is unavailable.' null 0 false
+    updated="$(printf '%s' "$config" | jq -c --arg schedule "$schedule" '.schedule=$schedule')"
+    save_exclusions_state "$updated" || error_json "$ACTION" STORAGE_ERROR 'Could not save schedule' 'The exclusions storage is unavailable.' null 0 false
+    record_user_event 'exclusions.schedule.save' 'Время синхронизации сохранено' success
+    ok_json "$ACTION" "$(jq -cn --arg schedule "$schedule" '{schedule:$schedule}')"
+    ;;
+  exclusions.sync.start|exclusions.sync.clear|exclusions.clear.start)
+    task=sync
+    case "$ACTION" in exclusions.sync.clear|exclusions.clear.start) task=clear ;; esac
+    task_result="$(start_exclusions_task "$task")" || error_json "$ACTION" WORKER_UNAVAILABLE 'Exclusions worker is unavailable' 'Deploy Panel v2 again to install the sync worker.' null 0 false
+    ok_json "$ACTION" "$task_result"
     ;;
   panel.health.get)
     new_data_file

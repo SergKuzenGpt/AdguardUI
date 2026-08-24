@@ -12,6 +12,8 @@ if ($RouterUser -notmatch '^[A-Za-z0-9_-]+$') { throw 'RouterUser may contain on
 $cliHome = if ($RouterUser -eq 'root') { '/opt/root' } else { "/opt/home/$RouterUser" }
 $sourceFiles = [ordered]@{
   'cgi/adguard-vpn-api-v2.cgi' = Join-Path $root 'panel/cgi/adguard-vpn-api.cgi'
+  'backend/exclusions-sync.sh' = Join-Path $root 'panel/backend/exclusions-sync.sh'
+  'backend/exclusions-url.sh'  = Join-Path $root 'panel/backend/exclusions-url.sh'
   'web/index.html'             = Join-Path $root 'panel/web/index.html'
   'web/app.js'                 = Join-Path $root 'panel/web/app.js'
   'web/style.css'              = Join-Path $root 'panel/web/style.css'
@@ -22,10 +24,17 @@ foreach ($file in $sourceFiles.Values) {
 }
 
 $bash = Get-Command bash -ErrorAction SilentlyContinue
+$bashPath = if ($bash) { $bash.Source } elseif (Test-Path -LiteralPath 'C:\Program Files\Git\bin\bash.exe') { 'C:\Program Files\Git\bin\bash.exe' } else { $null }
 $cgiSource = [IO.File]::ReadAllText($sourceFiles['cgi/adguard-vpn-api-v2.cgi']).Replace("`r`n", "`n").Replace("`r", "`n")
-if ($bash) {
-  $cgiSource | & $bash.Source -n -
+$workerSource = [IO.File]::ReadAllText($sourceFiles['backend/exclusions-sync.sh']).Replace("`r`n", "`n").Replace("`r", "`n")
+$urlHelperSource = [IO.File]::ReadAllText($sourceFiles['backend/exclusions-url.sh']).Replace("`r`n", "`n").Replace("`r", "`n")
+if ($bashPath) {
+  $cgiSource | & $bashPath -n -
   if ($LASTEXITCODE -ne 0) { throw 'Local CGI syntax check failed.' }
+  $workerSource | & $bashPath -n -
+  if ($LASTEXITCODE -ne 0) { throw 'Local exclusions worker syntax check failed.' }
+  $urlHelperSource | & $bashPath -n -
+  if ($LASTEXITCODE -ne 0) { throw 'Local exclusions URL helper syntax check failed.' }
 }
 
 $remote = [System.Collections.Generic.List[string]]::new()
@@ -36,12 +45,22 @@ $remote.Add('STAGE="$(mktemp -d /tmp/adguard-vpn-panel-v2.XXXXXX)"')
 $remote.Add('BACKUP_DIR=/opt/var/adguard-vpn-panel-v2-backups')
 $remote.Add('WEB_DIR=/opt/share/www/vpn-panel')
 $remote.Add('CGI_FILE=/opt/share/www/cgi-bin/vpn.cgi')
+$remote.Add('WORKER_FILE=/opt/share/www/cgi-bin/exclusions-sync.sh')
+$remote.Add('URL_HELPER_FILE=/opt/share/www/cgi-bin/exclusions-url.sh')
+$remote.Add('CRON_INIT=/opt/etc/init.d/S20adguard-vpn-panel-crond')
+$remote.Add('CRON_DIR=/opt/var/spool/cron/crontabs')
+$remote.Add("CRON_JOB='* * * * * /opt/share/www/cgi-bin/exclusions-sync.sh scheduled >/dev/null 2>&1 # adguard-vpn-panel-v2-exclusions'")
 $remote.Add('cleanup() { rm -rf "$STAGE"; }')
 $remote.Add('trap cleanup EXIT HUP INT TERM')
 $remote.Add('command -v jq >/dev/null 2>&1')
 $remote.Add('command -v timeout >/dev/null 2>&1')
+$remote.Add('command -v curl >/dev/null 2>&1')
 $remote.Add('[ -x /opt/bin/adguardvpn-cli ]')
 $remote.Add('grep -R "cgi.assign" /opt/etc/lighttpd >/dev/null 2>&1')
+$remote.Add('[ -x "$CRON_INIT" ] || { echo "ERROR: managed scheduler is not prepared; run 1-prepare-panel-v2.cmd first." >&2; exit 8; }')
+$remote.Add('"$CRON_INIT" status >/dev/null 2>&1 || { echo "ERROR: managed scheduler is not running; run 1-prepare-panel-v2.cmd first." >&2; "$CRON_INIT" status >&2 || true; exit 8; }')
+$remote.Add('CRON_CONTENT="$(/opt/bin/busybox crontab -c "$CRON_DIR" -l 2>/dev/null)" || { echo "ERROR: panel scheduler crontab is unreadable; run 1-prepare-panel-v2.cmd first." >&2; exit 8; }')
+$remote.Add('[ "$(printf "%s\n" "$CRON_CONTENT" | grep -Fc "# adguard-vpn-panel-v2-exclusions")" -eq 1 ] && printf "%s\n" "$CRON_CONTENT" | grep -Fx "$CRON_JOB" >/dev/null || { echo "ERROR: panel scheduler job is missing or duplicated; run 1-prepare-panel-v2.cmd first." >&2; exit 8; }')
 
 foreach ($item in $sourceFiles.GetEnumerator()) {
   if ($item.Key -eq 'cgi/adguard-vpn-api-v2.cgi') {
@@ -49,6 +68,13 @@ foreach ($item in $sourceFiles.GetEnumerator()) {
     if (-not [regex]::IsMatch($cgiSource, $homePattern)) { throw 'Could not find the CLI home directory in the v2 CGI.' }
     $cgiPrepared = [regex]::Replace($cgiSource, $homePattern, "export HOME=$cliHome")
     $bytes = [Text.UTF8Encoding]::new($false).GetBytes($cgiPrepared)
+  } elseif ($item.Key -eq 'backend/exclusions-sync.sh') {
+    $homePattern = '(?m)^HOME=[^\r\n]*\r?$'
+    if (-not [regex]::IsMatch($workerSource, $homePattern)) { throw 'Could not find the CLI home directory in the exclusions worker.' }
+    $workerPrepared = [regex]::Replace($workerSource, $homePattern, "HOME=$cliHome")
+    $bytes = [Text.UTF8Encoding]::new($false).GetBytes($workerPrepared)
+  } elseif ($item.Key -eq 'backend/exclusions-url.sh') {
+    $bytes = [Text.UTF8Encoding]::new($false).GetBytes($urlHelperSource)
   } else {
     $bytes = [IO.File]::ReadAllBytes($item.Value)
   }
@@ -60,19 +86,24 @@ foreach ($item in $sourceFiles.GetEnumerator()) {
 }
 
 $remote.Add('sh -n "$STAGE/cgi/adguard-vpn-api-v2.cgi"')
+$remote.Add('sh -n "$STAGE/backend/exclusions-sync.sh"')
+$remote.Add('sh -n "$STAGE/backend/exclusions-url.sh"')
 $remote.Add('jq -e . >/dev/null <<EOF')
 $remote.Add('{"check":"panel-v2"}')
 $remote.Add('EOF')
 $remote.Add('mkdir -p "$BACKUP_DIR"')
 $remote.Add('STAMP="$(date +%Y%m%d-%H%M%S)"')
-$remote.Add('([ -d "$WEB_DIR" ] || [ -f "$CGI_FILE" ]) && tar -czf "$BACKUP_DIR/panel-v2-$STAMP.tgz" "$WEB_DIR" "$CGI_FILE" 2>/dev/null || true')
+$remote.Add('([ -d "$WEB_DIR" ] || [ -f "$CGI_FILE" ] || [ -f "$WORKER_FILE" ] || [ -f "$URL_HELPER_FILE" ]) && tar -czf "$BACKUP_DIR/panel-v2-$STAMP.tgz" "$WEB_DIR" "$CGI_FILE" "$WORKER_FILE" "$URL_HELPER_FILE" 2>/dev/null || true')
 $remote.Add('mkdir -p "$WEB_DIR/assets" "$(dirname "$CGI_FILE")"')
 $remote.Add('cp "$STAGE/web/index.html" "$WEB_DIR/index.html"')
 $remote.Add('cp "$STAGE/web/app.js" "$WEB_DIR/app.js"')
 $remote.Add('cp "$STAGE/web/style.css" "$WEB_DIR/style.css"')
+$remote.Add('cp "$STAGE/backend/exclusions-url.sh" "$URL_HELPER_FILE"')
 $remote.Add('cp "$STAGE/cgi/adguard-vpn-api-v2.cgi" "$CGI_FILE"')
+$remote.Add('cp "$STAGE/backend/exclusions-sync.sh" "$WORKER_FILE"')
 $remote.Add('chmod 755 "$WEB_DIR" "$CGI_FILE"')
-$remote.Add('chmod 644 "$WEB_DIR/index.html" "$WEB_DIR/app.js" "$WEB_DIR/style.css"')
+$remote.Add('chmod 755 "$WORKER_FILE"')
+$remote.Add('chmod 644 "$URL_HELPER_FILE" "$WEB_DIR/index.html" "$WEB_DIR/app.js" "$WEB_DIR/style.css"')
 $remote.Add('ls -1t "$BACKUP_DIR"/panel-v2-*.tgz 2>/dev/null | sed -n "1p" || true')
 $remote.Add("echo '__ADGUARD_VPN_PANEL_V2_DEPLOY_COMPLETE__'")
 
