@@ -27,6 +27,7 @@ ACTIVITY_LOCK_DIR=/tmp/adguard-vpn-panel-v2.activity.lock
 LOCK_DIR=/tmp/adguard-vpn-panel-v2.lock
 MAX_BODY_BYTES=3145728
 MAX_CAPTURE_BYTES=8192
+ACTIVITY_PAGE_SIZE=10
 CLI_TIMEOUT_SECONDS=35
 EXCLUSIONS_DIR="$STATE_DIR/exclusions"
 EXCLUSIONS_STATE_FILE="$EXCLUSIONS_DIR/state.json"
@@ -93,6 +94,14 @@ ok_json() {
   action="$1"
   data="$2"
   send_json "$(jq -cn --arg action "$action" --argjson data "$data" '{ok:true,action:$action,data:$data}')"
+  exit 0
+}
+
+ok_json_file() {
+  action="$1"
+  file="$2"
+  response="$(jq -cn --arg action "$action" --slurpfile data "$file" '{ok:true,action:$action,data:$data[0]}')" || error_json "$action" INTERNAL_ERROR 'Could not prepare API response' 'The API response could not be serialized.' null 0 false
+  send_json "$response"
   exit 0
 }
 
@@ -308,6 +317,15 @@ activity_day_from_request() {
   case "$value" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) printf '%s' "$value" ;; *) return 1 ;; esac
 }
 
+activity_offset_from_request() {
+  value="$(printf '%s' "$REQUEST_BODY" | jq -r '.offset // 0')"
+  case "$value" in ''|*[!0-9]*) return 1 ;; esac
+  value="$(printf '%s' "$value" | sed 's/^0*//')"
+  [ -n "$value" ] || value=0
+  [ "${#value}" -le 5 ] || return 1
+  printf '%s' "$value"
+}
+
 activity_days_data() {
   mkdir -p "$STATE_DIR" || return 1
   prune_activity
@@ -322,23 +340,43 @@ clear_activity() {
   done
 }
 
-activity_data() {
+activity_page_data() {
+  day="$1"
+  offset="$2"
+  file="$(activity_file_for_day "$day")"
+  valid_file="$(mktemp /tmp/adguard-vpn-panel-v2.activity.XXXXXX)" || return 1
+  page_file="$(mktemp /tmp/adguard-vpn-panel-v2.activity-page.XXXXXX)" || { rm -f "$valid_file"; return 1; }
+  # A journal is diagnostic data and must never make the panel unusable.
+  # Validate line-by-line so malformed records never break the panel.
+  if [ -f "$file" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      printf '%s\n' "$line" | jq -ce . >> "$valid_file" 2>/dev/null || true
+    done < "$file"
+  fi
+  total="$(wc -l < "$valid_file" | tr -d ' ')"
+  case "$total" in ''|*[!0-9]*) total=0 ;; esac
+  start=$((total - offset - ACTIVITY_PAGE_SIZE + 1))
+  [ "$start" -lt 1 ] && start=1
+  if [ "$offset" -lt "$total" ]; then
+    tail -n +"$start" "$valid_file" | head -n "$ACTIVITY_PAGE_SIZE" > "$page_file"
+  fi
+  returned="$(wc -l < "$page_file" | tr -d ' ')"
+  case "$returned" in ''|*[!0-9]*) returned=0 ;; esac
+  next_offset=$((offset + returned))
+  has_more=false
+  [ "$next_offset" -lt "$total" ] && has_more=true
+  jq -sc --arg day "$day" --argjson next_offset "$next_offset" --argjson has_more "$has_more" '{day:$day,entries:.,next_offset:$next_offset,has_more:$has_more}' "$page_file" > "$DATA_FILE" || { rm -f "$valid_file" "$page_file"; return 1; }
+  rm -f "$valid_file" "$page_file"
+}
+
+send_activity_download() {
   day="$1"
   file="$(activity_file_for_day "$day")"
-  [ -f "$file" ] || { printf '[]'; return; }
-  # A journal is diagnostic data and must never make the panel unusable.
-  # Validate line-by-line: jq's fromjson? can legally emit no value for a
-  # malformed line, which previously produced an empty CGI response.
-  valid_file="$(mktemp /tmp/adguard-vpn-panel-v2.activity.XXXXXX)" || { printf '[]'; return; }
-  while IFS= read -r line || [ -n "$line" ]; do
-    printf '%s\n' "$line" | jq -ce . >> "$valid_file" 2>/dev/null || true
-  done < "$file"
-  if [ -s "$valid_file" ]; then
-    jq -sc 'sort_by(.timestamp_ms)' "$valid_file" 2>/dev/null || printf '[]'
-  else
-    printf '[]'
-  fi
-  rm -f "$valid_file"
+  printf 'Content-Type: application/x-ndjson; charset=utf-8\r\n'
+  printf 'Content-Disposition: attachment; filename="adguard-vpn-activity-%s.jsonl"\r\n' "$day"
+  printf 'Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n'
+  [ -f "$file" ] && cat "$file"
+  exit 0
 }
 
 acquire_lock() {
@@ -474,7 +512,7 @@ favorites_data() {
 }
 
 settings_data() {
-  [ -f "$SETTINGS_FILE" ] && jq -ce 'if type == "object" and (.desktop|type == "object") and (.mobile|type == "object") then . else error("invalid settings") end' "$SETTINGS_FILE" 2>/dev/null || printf '%s' '{"desktop":{"panelOpacity":"0.08","bgSize":"148","bgPosX":"97","bgPosY":"40"},"mobile":{"panelOpacity":"0.12","bgSize":"162","bgPosX":"84","bgPosY":"14"},"assets":{"backgroundPath":null,"faviconPath":null}}'
+  [ -f "$SETTINGS_FILE" ] && jq -ce 'if type == "object" and (.desktop|type == "object") and (.mobile|type == "object") then .theme = (if [.theme] | inside([["evening","night","day"]]) then .theme else "evening" end) else error("invalid settings") end' "$SETTINGS_FILE" 2>/dev/null || printf '%s' '{"theme":"evening","desktop":{"panelOpacity":"0.08","bgSize":"148","bgPosX":"97","bgPosY":"40"},"mobile":{"panelOpacity":"0.12","bgSize":"162","bgPosX":"84","bgPosY":"14"},"assets":{"backgroundPath":null,"faviconPath":null}}'
 }
 
 save_json_file() {
@@ -549,6 +587,14 @@ save_favorites() {
 
 location_key_from_request() {
   printf '%s' "$REQUEST_BODY" | jq -r '.location_key // empty'
+}
+
+appearance_theme_set() {
+  theme="$(printf '%s' "$REQUEST_BODY" | jq -r '.theme // empty')"
+  case "$theme" in evening|night|day) ;; *) return 1 ;; esac
+  updated="$(settings_data | jq -c --arg theme "$theme" '.theme=$theme')" || return 1
+  save_json_file "$SETTINGS_FILE" "$updated" || return 1
+  printf '%s' "$updated"
 }
 
 exclusions_state() {
@@ -741,6 +787,10 @@ case "$ACTION" in
   appearance.get)
     ok_json "$ACTION" "$(jq -cn --argjson settings "$(settings_data)" '{settings:$settings}')"
     ;;
+  appearance.theme.set)
+    updated="$(appearance_theme_set)" || error_json "$ACTION" INVALID_APPEARANCE 'Invalid color theme' 'Use evening, night, or day.' null 0 false
+    ok_json "$ACTION" "$(jq -cn --argjson settings "$updated" '{settings:$settings}')"
+    ;;
   appearance.set)
     updated="$(appearance_set)" || error_json "$ACTION" INVALID_APPEARANCE 'Invalid appearance settings' 'Use a supported device and values within the panel ranges.' null 0 false
     record_user_event 'appearance.save' 'Оформление сохранено' success
@@ -757,7 +807,14 @@ case "$ACTION" in
     ;;
   activity.list)
     day="$(activity_day_from_request)" || error_json "$ACTION" INVALID_DATE 'Invalid journal date' 'Use YYYY-MM-DD.' null 0 false
-    ok_json "$ACTION" "$(jq -cn --arg day "$day" --argjson entries "$(activity_data "$day")" '{day:$day,entries:$entries}')"
+    offset="$(activity_offset_from_request)" || error_json "$ACTION" INVALID_OFFSET 'Invalid journal offset' 'Use a non-negative integer offset.' null 0 false
+    new_data_file
+    activity_page_data "$day" "$offset" || error_json "$ACTION" STORAGE_ERROR 'Could not read activity journal' 'The panel journal could not be read.' null 0 false
+    ok_json_file "$ACTION" "$DATA_FILE"
+    ;;
+  activity.download)
+    day="$(activity_day_from_request)" || error_json "$ACTION" INVALID_DATE 'Invalid journal date' 'Use YYYY-MM-DD.' null 0 false
+    send_activity_download "$day"
     ;;
   activity.days)
     new_data_file

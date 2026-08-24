@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AdGuard VPN Panel v2.1.5</title>
+  <title>AdGuard VPN Panel v2.3.0</title>
   <link id="favicon" rel="icon" href="/vpn-panel/favicon.ico" sizes="any">
-  <script>try{const cb=Date.now(),r=document.documentElement,s=JSON.parse(localStorage.getItem('adguardVpnPanelV2Appearance')),d=innerWidth<=640?s?.mobile:s?.desktop;r.style.setProperty('--poster-url',`url("/vpn-panel/assets/anime-poster.webp?v=${cb}")`);document.querySelector('#favicon').href=`/vpn-panel/favicon.ico?v=${cb}`;if(d){r.style.setProperty('--panel-opacity',d.panelOpacity);r.style.setProperty('--bg-size',d.bgSize+'%');r.style.setProperty('--bg-pos-x',d.bgPosX+'%');r.style.setProperty('--bg-pos-y',d.bgPosY+'%')}}catch(e){}</script>
+  <script>try{const cb=Date.now(),r=document.documentElement,s=JSON.parse(localStorage.getItem('adguardVpnPanelV2Appearance')),d=innerWidth<=640?s?.mobile:s?.desktop;r.dataset.theme=['night','day'].includes(s?.theme)?s.theme:'evening';r.style.setProperty('--poster-url',`url("/vpn-panel/assets/anime-poster.webp?v=${cb}")`);document.querySelector('#favicon').href=`/vpn-panel/favicon.ico?v=${cb}`;if(d){r.style.setProperty('--panel-opacity',d.panelOpacity);r.style.setProperty('--bg-size',d.bgSize+'%');r.style.setProperty('--bg-pos-x',d.bgPosX+'%');r.style.setProperty('--bg-pos-y',d.bgPosY+'%')}}catch(e){document.documentElement.dataset.theme='evening'}</script>
   <link rel="stylesheet" href="/vpn-panel/style.css">
 </head>
 <body>
@@ -31,7 +31,7 @@
 
   <main class="app">
     <header class="app-header">
-      <div class="brand"><svg class="brand-icon"><use href="#icon-shield"></use></svg><h1>AdGuard VPN Panel v2.1.5</h1></div>
+      <div class="brand"><svg class="brand-icon"><use href="#icon-shield"></use></svg><h1>AdGuard VPN Panel v2.3.0</h1></div>
       <div class="header-actions">
         <button id="btnLogin" class="btn btn-secondary btn-compact"><svg class="icon"><use href="#icon-login"></use></svg><span class="btn-label">Войти</span></button>
         <button id="btnExclusions" class="btn btn-secondary btn-compact"><svg class="icon"><use href="#icon-list"></use></svg><span class="btn-label">Исключения</span></button>
@@ -84,7 +84,14 @@
     </section>
 
     <section class="panel appearance-panel">
-      <h2 class="panel-title">Оформление</h2>
+      <div class="panel-header appearance-header">
+        <h2 class="panel-title no-margin">Оформление</h2>
+        <div class="theme-switch segmented-control actions" role="group" aria-label="Цветовая тема">
+          <button id="btnThemeEvening" class="btn btn-secondary theme-option" type="button" data-theme-option="evening" aria-pressed="true">Вечерний</button>
+          <button id="btnThemeNight" class="btn btn-secondary theme-option" type="button" data-theme-option="night" aria-pressed="false">Ночной</button>
+          <button id="btnThemeDay" class="btn btn-secondary theme-option" type="button" data-theme-option="day" aria-pressed="false">Дневной</button>
+        </div>
+      </div>
       <div class="appearance-layout">
         <div class="settings-grid">
           <label class="range-field"><span class="range-meta"><span>Прозрачность</span><output id="valueOpacity">—</output></span><input id="rangeOpacity" type="range" min="0" max="0.9" step="0.01"></label>
@@ -112,6 +119,7 @@
         <section class="modal-section journal-section">
           <div class="section-toolbar journal-header"><h3>Журнал CLI</h3><div class="journal-actions"><select id="activityDay" class="activity-day" aria-label="Дата журнала"></select><button id="btnDownloadActivity" class="btn btn-secondary btn-compact"><svg class="icon"><use href="#icon-download"></use></svg><span class="btn-label">Скачать</span></button><button id="btnClearActivity" class="btn btn-danger btn-compact"><svg class="icon"><use href="#icon-trash"></use></svg><span class="btn-label">Очистить всё</span></button></div></div>
           <ul id="recentActions" class="recent-actions journal-list"><li class="recent-empty">Действий пока нет</li></ul>
+          <button id="btnLoadMoreActivity" class="btn btn-secondary btn-compact journal-load-more hidden" type="button">Загрузить ещё</button>
         </section>
       </section>
     </div>

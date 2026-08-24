@@ -7,8 +7,8 @@ const countriesLc = Object.fromEntries(Object.entries(countryTranslations).map((
 const citiesLc = Object.fromEntries(Object.entries(cityTranslations).map(([key, value]) => [key.toLowerCase(), value]));
 const regionNames = typeof Intl.DisplayNames === 'function' ? new Intl.DisplayNames(['ru'], { type: 'region' }) : null;
 
-const state = { locations: [], favorites: new Set(), filter: '', currentStatus: null, currentMode: null, recentActions: [], appearance: null, busy: false, toastTimer: null, loginTimer: null, exclusionsTimer: null, exclusionsJobId: null, exclusionsPollFailures: 0, exclusions: null };
-const el = Object.fromEntries(['statusPanel','statusOrb','statusBadge','locationBadge','locationRow','locationLabel','modeText','locationsBody','recentPreview','recentActions','activityDay','btnDownloadActivity','btnClearActivity','toast','btnLogin','loginModal','btnCloseLogin','loginHint','loginLink','loginExpires','loginProgress','btnDiagnostics','diagnosticsModal','btnCloseDiagnostics','btnExclusions','exclusionsModal','btnCloseExclusions','btnExclusionsSync','exclusionsSchedule','btnSaveExclusionsSchedule','exclusionsSchedulerStatus','exclusionsSchedulerDecision','exclusionsSchedulerDetails','exclusionsTaskStatus','exclusionsTaskTitle','exclusionsTaskStats','exclusionsTaskMessage','exclusionsProgress','exclusionsProgressBar','generalExclusionsUrl','selectiveExclusionsUrl','btnSaveGeneralUrl','btnSaveSelectiveUrl','generalExclusionsState','selectiveExclusionsState','generalExclusionsSummary','selectiveExclusionsSummary','btnClearExclusions','btnRefreshStatus','btnRefreshLocations','btnRefreshHealth','healthStatus','btnConnectLast','btnFastest','btnDisconnect','btnModeGeneral','btnModeSelective','btnClearFilter','filterInput','rangeOpacity','rangeBgSize','rangeBgX','rangeBgY','valueOpacity','valueBgSize','valueBgX','valueBgY','btnSaveAppearance','inputFilePoster','inputFileFavicon','posterFileName','faviconFileName','btnUploadPoster','btnUploadFavicon'].map((id) => [id, q(id)]));
+const state = { locations: [], favorites: new Set(), filter: '', currentStatus: null, currentMode: null, recentActions: [], activityOffset: 0, activityHasMore: false, healthExpanded: false, appearance: null, busy: false, themeSaving: false, toastTimer: null, loginTimer: null, exclusionsTimer: null, exclusionsJobId: null, exclusionsPollFailures: 0, exclusions: null };
+const el = Object.fromEntries(['statusPanel','statusOrb','statusBadge','locationBadge','locationRow','locationLabel','modeText','locationsBody','recentPreview','recentActions','activityDay','btnDownloadActivity','btnClearActivity','btnLoadMoreActivity','toast','btnLogin','loginModal','btnCloseLogin','loginHint','loginLink','loginExpires','loginProgress','btnDiagnostics','diagnosticsModal','btnCloseDiagnostics','btnExclusions','exclusionsModal','btnCloseExclusions','btnExclusionsSync','exclusionsSchedule','btnSaveExclusionsSchedule','exclusionsSchedulerStatus','exclusionsSchedulerDecision','exclusionsSchedulerDetails','exclusionsTaskStatus','exclusionsTaskTitle','exclusionsTaskStats','exclusionsTaskMessage','exclusionsProgress','exclusionsProgressBar','generalExclusionsUrl','selectiveExclusionsUrl','btnSaveGeneralUrl','btnSaveSelectiveUrl','generalExclusionsState','selectiveExclusionsState','generalExclusionsSummary','selectiveExclusionsSummary','btnClearExclusions','btnRefreshStatus','btnRefreshLocations','btnRefreshHealth','healthStatus','btnConnectLast','btnFastest','btnDisconnect','btnModeGeneral','btnModeSelective','btnThemeEvening','btnThemeNight','btnThemeDay','btnClearFilter','filterInput','rangeOpacity','rangeBgSize','rangeBgX','rangeBgY','valueOpacity','valueBgSize','valueBgX','valueBgY','btnSaveAppearance','inputFilePoster','inputFileFavicon','posterFileName','faviconFileName','btnUploadPoster','btnUploadFavicon'].map((id) => [id, q(id)]));
 
 const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[char]));
 const translateCountry = (value, iso) => countriesLc[String(value || '').trim().toLowerCase()] || regionNames?.of(iso || '') || value || '—';
@@ -30,7 +30,7 @@ function showToast(message, type = 'info', duration = 2200) {
   if (duration) state.toastTimer = window.setTimeout(() => { el.toast.className = 'toast hidden'; }, duration);
 }
 function cleanCliText(value) { return String(value || '').replace(/\x1b\[[0-9;]*[A-Za-z]/g, ''); }
-function cliMode(stdout) { const value = cleanCliText(stdout).match(/(?:mode is|mode changed to|already set to)\s+([A-Z]+)/i)?.[1]; return value ? modeLabel(value.toLowerCase()) : null; }
+function cliMode(stdout) { const value = cleanCliText(stdout).match(/\b(GENERAL|SELECTIVE)\b/i)?.[1]; return value ? modeLabel(value.toLowerCase()) : null; }
 function cliLocation(stdout) { return locationLabel(cleanCliText(stdout).match(/(?:Connected to|Reconnecting to)\s+([^\n]+?)\s+in /i)?.[1]?.trim()); }
 function cliSummary(item) {
   const command = String(item.command || ''), stdout = String(item.stdout || ''), failed = Number(item.exit_code) !== 0;
@@ -46,7 +46,7 @@ function cliSummary(item) {
   if (kind === 'login') return { label:'Вход в AdGuard VPN выполнен', result:'success' };
   if (kind === 'status') return { label:stdout.includes('VPN is disconnected') ? 'VPN отключён' : stdout.includes('Reconnecting to') ? 'VPN переподключается' : cliLocation(stdout) !== '—' ? `VPN подключён: ${cliLocation(stdout)}` : 'Статус VPN получен', result:'success' };
   if (kind === 'locations') { const count = stdout.split(/\r?\n/).filter((line) => /^[A-Z]{2}\s{2,}/.test(line.replace(/\x1b\[[0-9;]*[A-Za-z]/g, ''))).length; return { label:count ? `Получено локаций: ${count}` : 'Список локаций получен', result:'success' }; }
-  if (kind === 'mode') { const mode = cliMode(stdout); return { label:stdout.includes('already set') ? `Режим уже ${mode || 'выбран'}` : command.trim().split(/\s+/).length > 3 ? `Режим переключён: ${mode || '—'}` : `Получен режим исключений${mode ? `: ${mode}` : ''}`, result:'success' }; }
+  if (kind === 'mode') { const mode = cliMode(stdout); return { label:stdout.includes('already set') ? (mode ? `Режим уже выбран: ${mode}` : 'Режим уже выбран') : command.trim().split(/\s+/).length > 3 ? `Режим переключён: ${mode || '—'}` : `Текущий режим: ${mode || '—'}`, result:'success' }; }
   return { label:'Команда VPN выполнена', result:'success' };
 }
 function rawCliOutput(item) { return ['command:', item.command || '', `exit=${item.exit_code}; duration_ms=${item.duration_ms}; truncated=${item.truncated}`, 'stdout:', item.stdout || '', 'stderr:', item.stderr || ''].join('\n'); }
@@ -187,7 +187,10 @@ async function refreshExclusions() {
 }
 function setBusy(value) {
   state.busy = value;
-  document.querySelectorAll('button').forEach((button) => { button.disabled = value; });
+  document.querySelectorAll('button').forEach((button) => {
+    const themePending = state.themeSaving && button.hasAttribute('data-theme-option');
+    button.disabled = value || themePending || button.hasAttribute('data-permanent-disabled');
+  });
   if (!value) updateSmartButtons();
 }
 function updateSmartButtons() {
@@ -206,11 +209,28 @@ async function api(action, payload = {}) {
 }
 function activeAppearanceDevice() { return window.innerWidth <= 640 ? 'mobile' : 'desktop'; }
 let renderedAppearanceDevice = activeAppearanceDevice();
+const normalizeTheme = (value) => ['night', 'day'].includes(value) ? value : 'evening';
+function applyTheme(value) {
+  const theme = normalizeTheme(value);
+  document.documentElement.dataset.theme = theme;
+  [el.btnThemeEvening, el.btnThemeNight, el.btnThemeDay].forEach((button) => {
+    const active = button.dataset.themeOption === theme;
+    button.classList.toggle('active-theme', active);
+    button.setAttribute('aria-pressed', String(active));
+  });
+  return theme;
+}
+function setThemeButtonsPending(value) {
+  state.themeSaving = value;
+  [el.btnThemeEvening, el.btnThemeNight, el.btnThemeDay].forEach((button) => { button.disabled = value || state.busy; });
+}
 function applyAppearance(settings, populateControls = true, refreshAssets = false) {
   if (!settings) return;
-  state.appearance = settings;
-  localStorage.setItem('adguardVpnPanelV2Appearance', JSON.stringify(settings));
-  const current = settings[activeAppearanceDevice()] || settings.desktop;
+  const normalized = { ...settings, theme:normalizeTheme(settings.theme) };
+  state.appearance = normalized;
+  localStorage.setItem('adguardVpnPanelV2Appearance', JSON.stringify(normalized));
+  applyTheme(normalized.theme);
+  const current = normalized[activeAppearanceDevice()] || normalized.desktop;
   if (!current) return;
   const root = document.documentElement;
   root.style.setProperty('--panel-opacity', current.panelOpacity);
@@ -224,6 +244,22 @@ function applyAppearance(settings, populateControls = true, refreshAssets = fals
   if (populateControls) { el.rangeOpacity.value = current.panelOpacity; el.rangeBgSize.value = current.bgSize; el.rangeBgX.value = current.bgPosX; el.rangeBgY.value = current.bgPosY; updateAppearanceOutputs(); }
 }
 function appearanceFromControls() { return { panelOpacity:el.rangeOpacity.value, bgSize:el.rangeBgSize.value, bgPosX:el.rangeBgX.value, bgPosY:el.rangeBgY.value }; }
+async function setTheme(theme) {
+  if (state.themeSaving || !['evening', 'night', 'day'].includes(theme)) return;
+  const previous = normalizeTheme(state.appearance?.theme || document.documentElement.dataset.theme);
+  if (theme === previous) return;
+  applyTheme(theme);
+  setThemeButtonsPending(true);
+  try {
+    const data = await api('appearance.theme.set', { theme });
+    applyAppearance(data.settings, false);
+  } catch (error) {
+    applyTheme(previous);
+    showToast(error.message, 'error-toast', 3200);
+  } finally {
+    setThemeButtonsPending(false);
+  }
+}
 async function uploadImage(type, input, maxBytes) {
   const file = input.files?.[0];
   if (!file) throw new Error('Сначала выберите файл.');
@@ -249,6 +285,9 @@ function renderHealth(data) {
     ['Хранилище v2', data.storage?.state_dir_exists, data.storage?.favorites_file_exists ? 'Избранное создано' : 'Будет создано при первом добавлении']
   ];
   el.healthStatus.innerHTML = rows.map(([name, ok, detail]) => `<div class="health-item"><span>${escapeHtml(name)}</span><span class="${ok ? 'health-ok' : 'health-error'}">${ok ? 'Готово' : 'Требует внимания'}${detail ? ` · ${escapeHtml(detail)}` : ''}</span></div>`).join('');
+  state.healthExpanded = true;
+  el.healthStatus.classList.remove('hidden');
+  setButtonLabel(el.btnRefreshHealth, 'Свернуть');
 }
 function comparableLocation(value) { return String(value || '').trim().replace(/\s+\(Virtual\)$/i, '').toUpperCase(); }
 function isCurrent(item) { return !!(state.currentStatus?.connected && comparableLocation(state.currentStatus.location) === comparableLocation(item.connect_target || item.city)); }
@@ -293,7 +332,9 @@ async function syncAfterFailedConnect() {
 }
 const localDay = () => new Date().toLocaleDateString('sv-SE');
 async function refreshActivityDays(selected = el.activityDay.value || localDay()) { const data = await api('activity.days'); const days = Array.from(new Set([localDay(), ...(Array.isArray(data.days) ? data.days : [])])).sort().reverse(); el.activityDay.innerHTML = days.map((day) => `<option value="${escapeHtml(day)}">${escapeHtml(day)}</option>`).join(''); el.activityDay.value = days.includes(selected) ? selected : localDay(); return days; }
-async function refreshActivity(day = el.activityDay.value) { const data = await api('activity.list', day ? { date: day } : {}); state.recentActions = Array.isArray(data.entries) ? data.entries : []; renderRecentActions(); }
+function updateActivityLoadMore() { el.btnLoadMoreActivity.classList.toggle('hidden', !state.activityHasMore); el.btnLoadMoreActivity.disabled = false; }
+async function refreshActivity(day = el.activityDay.value) { const data = await api('activity.list', day ? { date: day, offset:0 } : { offset:0 }); state.recentActions = Array.isArray(data.entries) ? data.entries : []; state.activityOffset = Number(data.next_offset) || 0; state.activityHasMore = data.has_more === true; renderRecentActions(); updateActivityLoadMore(); }
+async function loadMoreActivity() { if (!state.activityHasMore) return; el.btnLoadMoreActivity.disabled = true; try { const data = await api('activity.list', { date:el.activityDay.value, offset:state.activityOffset }); const entries = Array.isArray(data.entries) ? data.entries : []; state.recentActions = [...entries, ...state.recentActions]; state.activityOffset = Number(data.next_offset) || state.activityOffset; state.activityHasMore = data.has_more === true; renderRecentActions(); } finally { updateActivityLoadMore(); } }
 async function execute(loading, success, operation, after, onError) {
   if (state.busy) return; showToast(loading, 'loading', 0); setBusy(true);
   try { const data = await operation(); const successMessage = await after?.(data); await refreshActivityDays(localDay()); await refreshActivity(localDay()); showToast(successMessage || success, 'success'); }
@@ -304,8 +345,25 @@ function updateClearFilterButton() { el.btnClearFilter.classList.toggle('hidden'
 
 el.btnRefreshStatus.addEventListener('click', () => execute('Обновление статуса...', 'Статус и режим обновлены', () => api('panel.status.refresh'), async (data) => { renderStatus(data.status); renderMode(data.mode); renderLocations(); }));
 el.btnRefreshLocations.addEventListener('click', () => execute('Обновление списка локаций...', 'Список локаций обновлён', () => api('panel.locations.refresh'), async (data) => { state.locations = Array.isArray(data.locations) ? data.locations : []; renderLocations(); }));
-el.btnRefreshHealth.addEventListener('click', () => execute('Проверка диагностики...', 'Диагностика завершена', () => api('panel.diagnostics.run'), async (health) => renderHealth(health)));
-el.btnDiagnostics.addEventListener('click', () => { el.diagnosticsModal.classList.remove('hidden'); el.btnCloseDiagnostics.focus(); });
+el.btnRefreshHealth.addEventListener('click', () => {
+  if (state.healthExpanded) {
+    state.healthExpanded = false;
+    el.healthStatus.classList.add('hidden');
+    setButtonLabel(el.btnRefreshHealth, 'Проверить');
+    return;
+  }
+  execute('Проверка диагностики...', 'Диагностика завершена', () => api('panel.diagnostics.run'), async (health) => renderHealth(health));
+});
+async function refreshDiagnosticsJournal() {
+  const today = localDay();
+  try {
+    await refreshActivityDays(today);
+    await refreshActivity(today);
+  } catch (error) {
+    showToast(error.message, 'error-toast', 3200);
+  }
+}
+el.btnDiagnostics.addEventListener('click', () => { el.diagnosticsModal.classList.remove('hidden'); el.btnCloseDiagnostics.focus(); refreshDiagnosticsJournal(); });
 function closeDiagnostics() { el.diagnosticsModal.classList.add('hidden'); el.btnDiagnostics.focus(); }
 el.btnCloseDiagnostics.addEventListener('click', closeDiagnostics);
 el.diagnosticsModal.querySelector('[data-close-diagnostics]').addEventListener('click', closeDiagnostics);
@@ -376,6 +434,9 @@ function setMode(mode) {
 }
 el.btnModeGeneral.addEventListener('click', () => setMode('general'));
 el.btnModeSelective.addEventListener('click', () => setMode('selective'));
+el.btnThemeEvening.addEventListener('click', () => setTheme('evening'));
+el.btnThemeNight.addEventListener('click', () => setTheme('night'));
+el.btnThemeDay.addEventListener('click', () => setTheme('day'));
 ['rangeOpacity','rangeBgSize','rangeBgX','rangeBgY'].forEach((id) => el[id].addEventListener('input', () => {
   const base = state.appearance || {};
   applyAppearance({ ...base, [activeAppearanceDevice()]:appearanceFromControls() }, false);
@@ -398,20 +459,18 @@ window.addEventListener('resize', () => {
 el.filterInput.addEventListener('input', () => { state.filter = el.filterInput.value; updateClearFilterButton(); renderLocations(); });
 el.btnClearFilter.addEventListener('click', () => { el.filterInput.value = ''; state.filter = ''; updateClearFilterButton(); renderLocations(); el.filterInput.focus(); });
 el.activityDay.addEventListener('change', () => { refreshActivity().catch((error) => showToast(error.message, 'error-toast', 3200)); });
+el.btnLoadMoreActivity.addEventListener('click', () => loadMoreActivity().catch((error) => showToast(error.message, 'error-toast', 3200)));
 el.btnDownloadActivity.addEventListener('click', async () => {
   try {
-    const data = await api('activity.list', { date: el.activityDay.value });
-    const text = (data.entries || []).map((item) => item.kind === 'event'
-      ? `[${new Date(item.timestamp_ms).toISOString()}] EVENT${item.trigger ? ` [${item.trigger}]` : ''}: ${item.label}${item.event === 'exclusions.scheduler' || item.event === 'exclusions.schedule.save' ? `\n${JSON.stringify(item)}\n` : ''}`
-      : item.kind === 'exclusions-sync'
-        ? `[${new Date(item.timestamp_ms).toISOString()}] EXCLUSIONS ${item.stage}${item.mode ? ` (${item.mode})` : ''}: ${item.message}\n${JSON.stringify(item)}\n`
-        : [`[${new Date(item.timestamp_ms).toISOString()}] ${item.command}`, `exit=${item.exit_code}; duration_ms=${item.duration_ms}; truncated=${item.truncated}`, 'stdout:', item.stdout || '', 'stderr:', item.stderr || '', ''].join('\n')).join('\n');
-    const url = URL.createObjectURL(new Blob([text], { type:'text/plain;charset=utf-8' })); const link = document.createElement('a'); link.href = url; link.download = `adguard-vpn-cli-${data.day || el.activityDay.value}.log`; link.click(); URL.revokeObjectURL(url);
+    const day = el.activityDay.value || localDay();
+    const response = await fetch(API_URL, { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ action:'activity.download', date:day }) });
+    if (!response.ok) throw new Error(`Не удалось скачать журнал (HTTP ${response.status})`);
+    const url = URL.createObjectURL(await response.blob()); const link = document.createElement('a'); link.href = url; link.download = `adguard-vpn-activity-${day}.jsonl`; link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 0);
   } catch (error) { showToast(error.message, 'error-toast', 3200); }
 });
 el.btnClearActivity.addEventListener('click', () => {
   if (!window.confirm('Удалить все записи журнала? Это действие нельзя отменить.')) return;
-  execute('Очистка журнала...', 'Журнал очищен', () => api('activity.clear'), async () => { state.recentActions = []; renderRecentActions(); });
+  execute('Очистка журнала...', 'Журнал очищен', () => api('activity.clear'), async () => { state.recentActions = []; state.activityOffset = 0; state.activityHasMore = false; renderRecentActions(); updateActivityLoadMore(); });
 });
 el.locationsBody.addEventListener('click', (event) => {
   const favorite = event.target.closest('[data-favorite]'); const location = event.target.closest('[data-location]');
@@ -419,7 +478,7 @@ el.locationsBody.addEventListener('click', (event) => {
   if (location) { const city = locationLabel(location.dataset.location.split('|').pop()); execute(`Подключение к ${city}...`, `Подключено к ${city}`, () => api('vpn.connect.location', { location_key:location.dataset.location }), async (data) => { renderStatus(data.status); if (Array.isArray(data.locations)) { state.locations = data.locations; renderLocations(); } else renderLocationSelection(); }, syncAfterFailedConnect); }
 });
 
-renderRecentActions(); updateClearFilterButton();
+renderRecentActions(); updateClearFilterButton(); applyTheme(document.documentElement.dataset.theme);
 let renderedDay = localDay();
 async function syncJournalDate() { const today = localDay(); if (today === renderedDay) return; renderedDay = today; await refreshActivityDays(today); await refreshActivity(today); }
 function scheduleMidnightSync() { const now = new Date(); const next = new Date(now); next.setHours(24, 0, 1, 0); window.setTimeout(async () => { await syncJournalDate().catch(() => {}); scheduleMidnightSync(); }, next - now); }
