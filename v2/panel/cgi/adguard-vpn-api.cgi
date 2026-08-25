@@ -512,7 +512,7 @@ favorites_data() {
 }
 
 settings_data() {
-  [ -f "$SETTINGS_FILE" ] && jq -ce 'if type == "object" and (.desktop|type == "object") and (.mobile|type == "object") then .theme = (if [.theme] | inside([["evening","night","day"]]) then .theme else "evening" end) else error("invalid settings") end' "$SETTINGS_FILE" 2>/dev/null || printf '%s' '{"theme":"evening","desktop":{"panelOpacity":"0.08","bgSize":"148","bgPosX":"97","bgPosY":"40"},"mobile":{"panelOpacity":"0.12","bgSize":"162","bgPosX":"84","bgPosY":"14"},"assets":{"backgroundPath":null,"faviconPath":null}}'
+  [ -f "$SETTINGS_FILE" ] && jq -ce 'if type == "object" and (.desktop|type == "object") and (.mobile|type == "object") then .theme = (if (.theme == "evening" or .theme == "night" or .theme == "day") then .theme else "evening" end) else error("invalid settings") end' "$SETTINGS_FILE" 2>/dev/null || printf '%s' '{"theme":"evening","desktop":{"panelOpacity":"0.08","bgSize":"148","bgPosX":"97","bgPosY":"40"},"mobile":{"panelOpacity":"0.12","bgSize":"162","bgPosX":"84","bgPosY":"14"},"assets":{"backgroundPath":null,"faviconPath":null}}'
 }
 
 save_json_file() {

@@ -7,8 +7,44 @@ const countriesLc = Object.fromEntries(Object.entries(countryTranslations).map((
 const citiesLc = Object.fromEntries(Object.entries(cityTranslations).map(([key, value]) => [key.toLowerCase(), value]));
 const regionNames = typeof Intl.DisplayNames === 'function' ? new Intl.DisplayNames(['ru'], { type: 'region' }) : null;
 
-const state = { locations: [], favorites: new Set(), filter: '', currentStatus: null, currentMode: null, recentActions: [], activityOffset: 0, activityHasMore: false, healthExpanded: false, appearance: null, busy: false, themeSaving: false, toastTimer: null, loginTimer: null, exclusionsTimer: null, exclusionsJobId: null, exclusionsPollFailures: 0, exclusions: null };
-const el = Object.fromEntries(['statusPanel','statusOrb','statusBadge','locationBadge','locationRow','locationLabel','modeText','locationsBody','recentPreview','recentActions','activityDay','btnDownloadActivity','btnClearActivity','btnLoadMoreActivity','toast','btnLogin','loginModal','btnCloseLogin','loginHint','loginLink','loginExpires','loginProgress','btnDiagnostics','diagnosticsModal','btnCloseDiagnostics','btnExclusions','exclusionsModal','btnCloseExclusions','btnExclusionsSync','exclusionsSchedule','btnSaveExclusionsSchedule','exclusionsSchedulerStatus','exclusionsSchedulerDecision','exclusionsSchedulerDetails','exclusionsTaskStatus','exclusionsTaskTitle','exclusionsTaskStats','exclusionsTaskMessage','exclusionsProgress','exclusionsProgressBar','generalExclusionsUrl','selectiveExclusionsUrl','btnSaveGeneralUrl','btnSaveSelectiveUrl','generalExclusionsState','selectiveExclusionsState','generalExclusionsSummary','selectiveExclusionsSummary','btnClearExclusions','btnRefreshStatus','btnRefreshLocations','btnRefreshHealth','healthStatus','btnConnectLast','btnFastest','btnDisconnect','btnModeGeneral','btnModeSelective','btnThemeEvening','btnThemeNight','btnThemeDay','btnClearFilter','filterInput','rangeOpacity','rangeBgSize','rangeBgX','rangeBgY','valueOpacity','valueBgSize','valueBgX','valueBgY','btnSaveAppearance','inputFilePoster','inputFileFavicon','posterFileName','faviconFileName','btnUploadPoster','btnUploadFavicon'].map((id) => [id, q(id)]));
+const state = { locations: [], favorites: new Set(), filter: '', currentStatus: null, currentMode: null, recentActions: [], activityOffset: 0, activityHasMore: false, healthExpanded: false, appearance: null, appearanceReady: false, busy: false, toastTimer: null, loginTimer: null, exclusionsTimer: null, exclusionsJobId: null, exclusionsPollFailures: 0, exclusions: null };
+const el = Object.fromEntries(['statusPanel','statusOrb','statusBadge','locationBadge','locationRow','locationLabel','modeText','locationsBody','recentPreview','recentActions','activityDay','btnDownloadActivity','btnClearActivity','btnLoadMoreActivity','toast','btnLogin','loginModal','btnCloseLogin','loginHint','loginLink','loginExpires','loginProgress','btnDiagnostics','diagnosticsModal','btnCloseDiagnostics','btnExclusions','exclusionsModal','btnCloseExclusions','btnExclusionsSync','exclusionsSchedule','btnSaveExclusionsSchedule','exclusionsSchedulerStatus','exclusionsSchedulerDecision','exclusionsSchedulerDetails','exclusionsTaskStatus','exclusionsTaskTitle','exclusionsTaskStats','exclusionsTaskMessage','exclusionsProgress','exclusionsProgressBar','generalExclusionsUrl','selectiveExclusionsUrl','btnSaveGeneralUrl','btnSaveSelectiveUrl','generalExclusionsState','selectiveExclusionsState','generalExclusionsSummary','selectiveExclusionsSummary','btnClearExclusions','btnRefreshStatus','btnRefreshLocations','btnRefreshHealth','healthStatus','btnConnectLast','btnFastest','btnDisconnect','btnModeGeneral','btnModeSelective','btnThemeEvening','btnThemeNight','btnThemeDay','btnClearFilter','filterInput','rangeOpacity','rangeBgSize','rangeBgX','rangeBgY','valueOpacity','valueBgSize','valueBgX','valueBgY','inputFilePoster','inputFileFavicon','posterFileName','faviconFileName','btnUploadPoster','btnUploadFavicon'].map((id) => [id, q(id)]));
+
+const APPEARANCE_MAX_OPACITY = 0.9;
+const clampAppearanceOpacity = (value) => Math.min(APPEARANCE_MAX_OPACITY, Math.max(0, Number(value) || 0));
+const transparencyFromPanelOpacity = (value) => (APPEARANCE_MAX_OPACITY - clampAppearanceOpacity(value)).toFixed(2);
+const panelOpacityFromTransparency = (value) => (APPEARANCE_MAX_OPACITY - clampAppearanceOpacity(value)).toFixed(2);
+
+function createAppearanceSaveController({ save, onError, delay = 300, setTimer = setTimeout, clearTimer = clearTimeout }) {
+  let timer = null, running = false, pendingTheme = false, pendingDevices = new Set();
+  const hasPending = () => pendingTheme || pendingDevices.size > 0;
+  const snapshot = () => ({ theme:pendingTheme, devices:[...pendingDevices] });
+  const merge = (batch) => { pendingTheme ||= batch.theme; batch.devices.forEach((device) => pendingDevices.add(device)); };
+  const take = () => { const batch = snapshot(); pendingTheme = false; pendingDevices = new Set(); return batch; };
+  async function flush() {
+    if (timer) { clearTimer(timer); timer = null; }
+    if (running || !hasPending()) return;
+    const batch = take(); running = true;
+    try {
+      await save(batch);
+    } catch (error) {
+      merge(batch);
+      onError(error);
+      return;
+    } finally {
+      running = false;
+    }
+    if (hasPending()) await flush();
+  }
+  function queue(change, immediate = false) {
+    if (change.theme) pendingTheme = true;
+    if (change.device) pendingDevices.add(change.device);
+    if (timer) clearTimer(timer);
+    timer = immediate ? null : setTimer(() => { timer = null; flush(); }, delay);
+    if (immediate) flush();
+  }
+  return { queue, flush, pending: snapshot };
+}
 
 const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[char]));
 const translateCountry = (value, iso) => countriesLc[String(value || '').trim().toLowerCase()] || regionNames?.of(iso || '') || value || '—';
@@ -188,9 +224,9 @@ async function refreshExclusions() {
 function setBusy(value) {
   state.busy = value;
   document.querySelectorAll('button').forEach((button) => {
-    const themePending = state.themeSaving && button.hasAttribute('data-theme-option');
-    button.disabled = value || themePending || button.hasAttribute('data-permanent-disabled');
+    button.disabled = value || button.hasAttribute('data-permanent-disabled');
   });
+  if (!state.appearanceReady) setAppearanceControlsDisabled(true);
   if (!value) updateSmartButtons();
 }
 function updateSmartButtons() {
@@ -200,8 +236,8 @@ function updateSmartButtons() {
   el.btnModeSelective.classList.toggle('active-mode', state.currentMode?.value === 'selective');
   setExclusionsControls(state.exclusions?.status?.active_job);
 }
-async function api(action, payload = {}) {
-  const response = await fetch(API_URL, { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ action, ...payload }) });
+async function api(action, payload = {}, options = {}) {
+  const response = await fetch(API_URL, { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ action, ...payload }), keepalive:options.keepalive === true });
   const body = await response.text(); let result;
   try { result = JSON.parse(body); } catch { throw new Error(`API вернул невалидный JSON (HTTP ${response.status})`); }
   if (!response.ok || !result.ok) { const error = new Error(({ CLI_ERROR:'Ошибка команды VPN', CLI_TIMEOUT:'Время ожидания команды VPN истекло', NOT_LOGGED_IN:'Требуется вход в AdGuard VPN. Нажмите «Войти».', LOGIN_START_FAILED:'Не удалось запустить вход в AdGuard VPN.', OPERATION_IN_PROGRESS:'Другая операция VPN ещё выполняется', INVALID_APPEARANCE:'Некорректные настройки оформления', INVALID_ASSET:'Некорректный файл изображения' }[result.error?.code]) || result.error?.message || `Ошибка запроса (HTTP ${response.status})`); error.code = result.error?.code; throw error; }
@@ -210,6 +246,9 @@ async function api(action, payload = {}) {
 function activeAppearanceDevice() { return window.innerWidth <= 640 ? 'mobile' : 'desktop'; }
 let renderedAppearanceDevice = activeAppearanceDevice();
 const normalizeTheme = (value) => ['night', 'day'].includes(value) ? value : 'evening';
+function setAppearanceControlsDisabled(value) {
+  [el.btnThemeEvening, el.btnThemeNight, el.btnThemeDay, el.rangeOpacity, el.rangeBgSize, el.rangeBgX, el.rangeBgY].forEach((control) => { control.disabled = value; });
+}
 function applyTheme(value) {
   const theme = normalizeTheme(value);
   document.documentElement.dataset.theme = theme;
@@ -220,9 +259,16 @@ function applyTheme(value) {
   });
   return theme;
 }
-function setThemeButtonsPending(value) {
-  state.themeSaving = value;
-  [el.btnThemeEvening, el.btnThemeNight, el.btnThemeDay].forEach((button) => { button.disabled = value || state.busy; });
+function applyTransparency(panelOpacity) {
+  const root = document.documentElement;
+  const opacity = clampAppearanceOpacity(panelOpacity);
+  const transparency = APPEARANCE_MAX_OPACITY - opacity;
+  const progress = transparency / APPEARANCE_MAX_OPACITY;
+  const posterVariable = activeAppearanceDevice() === 'mobile' ? '--poster-mobile-opacity' : '--poster-opacity';
+  const posterBase = Number(getComputedStyle(root).getPropertyValue(posterVariable)) || 0.2;
+  root.style.setProperty('--panel-surface-opacity', (0.12 + opacity * (0.78 / APPEARANCE_MAX_OPACITY)).toFixed(3));
+  root.style.setProperty('--page-overlay-opacity', Math.min(1, 0.1 + opacity).toFixed(3));
+  root.style.setProperty('--poster-current-opacity', (posterBase + (1 - posterBase) * progress).toFixed(3));
 }
 function applyAppearance(settings, populateControls = true, refreshAssets = false) {
   if (!settings) return;
@@ -234,6 +280,7 @@ function applyAppearance(settings, populateControls = true, refreshAssets = fals
   if (!current) return;
   const root = document.documentElement;
   root.style.setProperty('--panel-opacity', current.panelOpacity);
+  applyTransparency(current.panelOpacity);
   root.style.setProperty('--bg-size', `${current.bgSize}%`);
   root.style.setProperty('--bg-pos-x', `${current.bgPosX}%`);
   root.style.setProperty('--bg-pos-y', `${current.bgPosY}%`);
@@ -241,24 +288,29 @@ function applyAppearance(settings, populateControls = true, refreshAssets = fals
     root.style.setProperty('--poster-url', `url("/vpn-panel/assets/anime-poster.webp?v=${Date.now()}")`);
     q('favicon').href = `/vpn-panel/favicon.ico?v=${Date.now()}`;
   }
-  if (populateControls) { el.rangeOpacity.value = current.panelOpacity; el.rangeBgSize.value = current.bgSize; el.rangeBgX.value = current.bgPosX; el.rangeBgY.value = current.bgPosY; updateAppearanceOutputs(); }
+  if (populateControls) { el.rangeOpacity.value = transparencyFromPanelOpacity(current.panelOpacity); el.rangeBgSize.value = current.bgSize; el.rangeBgX.value = current.bgPosX; el.rangeBgY.value = current.bgPosY; updateAppearanceOutputs(); }
 }
-function appearanceFromControls() { return { panelOpacity:el.rangeOpacity.value, bgSize:el.rangeBgSize.value, bgPosX:el.rangeBgX.value, bgPosY:el.rangeBgY.value }; }
-async function setTheme(theme) {
-  if (state.themeSaving || !['evening', 'night', 'day'].includes(theme)) return;
-  const previous = normalizeTheme(state.appearance?.theme || document.documentElement.dataset.theme);
-  if (theme === previous) return;
-  applyTheme(theme);
-  setThemeButtonsPending(true);
-  try {
-    const data = await api('appearance.theme.set', { theme });
-    applyAppearance(data.settings, false);
-  } catch (error) {
-    applyTheme(previous);
-    showToast(error.message, 'error-toast', 3200);
-  } finally {
-    setThemeButtonsPending(false);
+function appearanceFromControls() { return { panelOpacity:panelOpacityFromTransparency(el.rangeOpacity.value), bgSize:el.rangeBgSize.value, bgPosX:el.rangeBgX.value, bgPosY:el.rangeBgY.value }; }
+const wait = (milliseconds) => new Promise((resolve) => window.setTimeout(resolve, milliseconds));
+async function saveAppearanceBatch(batch) {
+  let lastError;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      if (batch.theme) await api('appearance.theme.set', { theme:state.appearance.theme }, { keepalive:true });
+      for (const device of batch.devices) await api('appearance.set', { device, settings:state.appearance[device] }, { keepalive:true });
+      return;
+    } catch (error) {
+      lastError = error;
+      if (attempt === 0) await wait(800);
+    }
   }
+  throw lastError;
+}
+const appearanceSaves = createAppearanceSaveController({ save:saveAppearanceBatch, onError:(error) => showToast(error.message, 'error-toast', 3200) });
+function setTheme(theme) {
+  if (!state.appearanceReady || !['evening', 'night', 'day'].includes(theme) || theme === state.appearance.theme) return;
+  applyAppearance({ ...state.appearance, theme }, false);
+  appearanceSaves.queue({ theme:true }, true);
 }
 async function uploadImage(type, input, maxBytes) {
   const file = input.files?.[0];
@@ -266,7 +318,7 @@ async function uploadImage(type, input, maxBytes) {
   if (file.size > maxBytes) throw new Error(`Размер файла больше ${maxBytes === 2097152 ? '2 МБ' : '100 КБ'}.`);
   const data = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => reject(new Error('Не удалось прочитать файл.')); reader.readAsDataURL(file); });
   const result = await api('appearance.upload', { type, data });
-  applyAppearance(result.settings, true, true);
+  applyAppearance({ ...state.appearance, assets:result.settings?.assets || state.appearance?.assets }, true, true);
 }
 function renderStatus(status) {
   state.currentStatus = status || null;
@@ -439,13 +491,12 @@ el.btnThemeNight.addEventListener('click', () => setTheme('night'));
 el.btnThemeDay.addEventListener('click', () => setTheme('day'));
 ['rangeOpacity','rangeBgSize','rangeBgX','rangeBgY'].forEach((id) => el[id].addEventListener('input', () => {
   const base = state.appearance || {};
-  applyAppearance({ ...base, [activeAppearanceDevice()]:appearanceFromControls() }, false);
+  const device = activeAppearanceDevice();
+  applyAppearance({ ...base, [device]:appearanceFromControls() }, false);
   updateAppearanceOutputs();
+  appearanceSaves.queue({ device });
 }));
-el.btnSaveAppearance.addEventListener('click', () => execute('Сохранение настроек...', 'Настройки сохранены', async () => {
-  const data = await api('appearance.set', { device:activeAppearanceDevice(), settings:appearanceFromControls() });
-  applyAppearance(data.settings);
-}));
+['rangeOpacity','rangeBgSize','rangeBgX','rangeBgY'].forEach((id) => el[id].addEventListener('change', () => appearanceSaves.flush()));
 el.btnUploadPoster.addEventListener('click', () => execute('Загрузка фона...', 'Фон загружен', () => uploadImage('background', el.inputFilePoster, 2097152)));
 el.btnUploadFavicon.addEventListener('click', () => execute('Загрузка иконки...', 'Иконка загружена', () => uploadImage('favicon', el.inputFileFavicon, 102400)));
 el.inputFilePoster.addEventListener('change', () => updateFileName(el.inputFilePoster, el.posterFileName));
@@ -455,6 +506,11 @@ window.addEventListener('resize', () => {
   if (nextDevice === renderedAppearanceDevice) return;
   renderedAppearanceDevice = nextDevice;
   applyAppearance(state.appearance);
+});
+window.addEventListener('pagehide', () => {
+  const batch = appearanceSaves.pending();
+  if (batch.theme) fetch(API_URL, { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ action:'appearance.theme.set', theme:state.appearance.theme }), keepalive:true }).catch(() => {});
+  batch.devices.forEach((device) => fetch(API_URL, { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ action:'appearance.set', device, settings:state.appearance[device] }), keepalive:true }).catch(() => {}));
 });
 el.filterInput.addEventListener('input', () => { state.filter = el.filterInput.value; updateClearFilterButton(); renderLocations(); });
 el.btnClearFilter.addEventListener('click', () => { el.filterInput.value = ''; state.filter = ''; updateClearFilterButton(); renderLocations(); el.filterInput.focus(); });
@@ -478,13 +534,13 @@ el.locationsBody.addEventListener('click', (event) => {
   if (location) { const city = locationLabel(location.dataset.location.split('|').pop()); execute(`Подключение к ${city}...`, `Подключено к ${city}`, () => api('vpn.connect.location', { location_key:location.dataset.location }), async (data) => { renderStatus(data.status); if (Array.isArray(data.locations)) { state.locations = data.locations; renderLocations(); } else renderLocationSelection(); }, syncAfterFailedConnect); }
 });
 
-renderRecentActions(); updateClearFilterButton(); applyTheme(document.documentElement.dataset.theme);
+renderRecentActions(); updateClearFilterButton(); applyTheme(document.documentElement.dataset.theme); setAppearanceControlsDisabled(true);
 let renderedDay = localDay();
 async function syncJournalDate() { const today = localDay(); if (today === renderedDay) return; renderedDay = today; await refreshActivityDays(today); await refreshActivity(today); }
 function scheduleMidnightSync() { const now = new Date(); const next = new Date(now); next.setHours(24, 0, 1, 0); window.setTimeout(async () => { await syncJournalDate().catch(() => {}); scheduleMidnightSync(); }, next - now); }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) syncJournalDate().catch(() => {}); });
 (async () => {
-  try { const appearance = await api('appearance.get'); applyAppearance(appearance.settings); }
+  try { const appearance = await api('appearance.get'); applyAppearance(appearance.settings); state.appearanceReady = true; setAppearanceControlsDisabled(false); }
   catch (error) { showToast(error.message, 'error-toast', 3200); }
   const core = await Promise.allSettled([refreshStatusAndMode(), refreshLocations(), refreshExclusions()]);
   const failedCore = core.find((result) => result.status === 'rejected');

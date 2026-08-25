@@ -41,13 +41,32 @@ EOF
 legacy="$(request '{"action":"appearance.get"}')"
 printf '%s' "$legacy" | jq -e '.ok == true and .data.settings.theme == "evening" and .data.settings.desktop.panelOpacity == "0.21" and .data.settings.assets.backgroundPath == "kept" and .data.settings.futureField.kept == true' >/dev/null
 
+jq -c '.theme="night"' "$TEST_ROOT/state/settings.json" > "$TEST_ROOT/state/settings.next"
+mv "$TEST_ROOT/state/settings.next" "$TEST_ROOT/state/settings.json"
+existing_night="$(request '{"action":"appearance.get"}')"
+printf '%s' "$existing_night" | jq -e '.ok == true and .data.settings.theme == "night" and .data.settings.desktop.panelOpacity == "0.21" and .data.settings.mobile.panelOpacity == "0.17" and .data.settings.futureField.kept == true' >/dev/null
+
+jq -c '.theme="day"' "$TEST_ROOT/state/settings.json" > "$TEST_ROOT/state/settings.next"
+mv "$TEST_ROOT/state/settings.next" "$TEST_ROOT/state/settings.json"
+existing_day="$(request '{"action":"appearance.get"}')"
+printf '%s' "$existing_day" | jq -e '.ok == true and .data.settings.theme == "day" and .data.settings.desktop.bgPosX == "72" and .data.settings.mobile.bgPosX == "81" and .data.settings.futureField.kept == true' >/dev/null
+
+jq -c '.theme="sunset"' "$TEST_ROOT/state/settings.json" > "$TEST_ROOT/state/settings.next"
+mv "$TEST_ROOT/state/settings.next" "$TEST_ROOT/state/settings.json"
+existing_invalid="$(request '{"action":"appearance.get"}')"
+printf '%s' "$existing_invalid" | jq -e '.ok == true and .data.settings.theme == "evening" and .data.settings.assets.backgroundPath == "kept" and .data.settings.futureField.kept == true' >/dev/null
+
 night="$(request '{"action":"appearance.theme.set","theme":"night"}')"
 printf '%s' "$night" | jq -e '.ok == true and .data.settings.theme == "night" and .data.settings.mobile.bgSize == "166" and .data.settings.futureField.kept == true' >/dev/null
 jq -e '.theme == "night" and .desktop.bgPosX == "72" and .assets.backgroundPath == "kept" and .futureField.kept == true' "$TEST_ROOT/state/settings.json" >/dev/null
+night_get="$(request '{"action":"appearance.get"}')"
+printf '%s' "$night_get" | jq -e '.ok == true and .data.settings.theme == "night" and .data.settings.desktop.panelOpacity == "0.21" and .data.settings.mobile.panelOpacity == "0.17"' >/dev/null
 
 day="$(request '{"action":"appearance.theme.set","theme":"day"}')"
 printf '%s' "$day" | jq -e '.ok == true and .data.settings.theme == "day" and .data.settings.desktop.panelOpacity == "0.21" and .data.settings.futureField.kept == true' >/dev/null
 jq -e '.theme == "day" and .mobile.bgSize == "166" and .assets.backgroundPath == "kept" and .futureField.kept == true' "$TEST_ROOT/state/settings.json" >/dev/null
+day_get="$(request '{"action":"appearance.get"}')"
+printf '%s' "$day_get" | jq -e '.ok == true and .data.settings.theme == "day" and .data.settings.desktop.bgPosX == "72" and .data.settings.mobile.bgPosX == "81" and .data.settings.futureField.kept == true' >/dev/null
 
 invalid="$(request '{"action":"appearance.theme.set","theme":"sunset"}')"
 printf '%s' "$invalid" | jq -e '.ok == false and .error.code == "INVALID_APPEARANCE"' >/dev/null
@@ -55,6 +74,8 @@ jq -e '.theme == "day"' "$TEST_ROOT/state/settings.json" >/dev/null
 
 appearance="$(request '{"action":"appearance.set","device":"desktop","settings":{"panelOpacity":"0.31","bgSize":"177","bgPosX":"61","bgPosY":"29"}}')"
 printf '%s' "$appearance" | jq -e '.ok == true and .data.settings.theme == "day" and .data.settings.desktop.bgSize == "177" and .data.settings.mobile.bgSize == "166"' >/dev/null
+appearance_get="$(request '{"action":"appearance.get"}')"
+printf '%s' "$appearance_get" | jq -e '.ok == true and .data.settings.theme == "day" and .data.settings.desktop.panelOpacity == "0.31" and .data.settings.mobile.panelOpacity == "0.17" and .data.settings.futureField.kept == true' >/dev/null
 
 upload="$(request '{"action":"appearance.upload","type":"background","data":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbhAAAAABJRU5ErkJggg=="}')"
 printf '%s' "$upload" | jq -e '.ok == true and .data.uploaded == true and .data.settings.theme == "day" and .data.settings.desktop.bgSize == "177"' >/dev/null
@@ -62,5 +83,7 @@ printf '%s' "$upload" | jq -e '.ok == true and .data.uploaded == true and .data.
 
 evening="$(request '{"action":"appearance.theme.set","theme":"evening"}')"
 printf '%s' "$evening" | jq -e '.ok == true and .data.settings.theme == "evening"' >/dev/null
+evening_get="$(request '{"action":"appearance.get"}')"
+printf '%s' "$evening_get" | jq -e '.ok == true and .data.settings.theme == "evening" and .data.settings.desktop.bgSize == "177" and .data.settings.mobile.bgSize == "166"' >/dev/null
 
 printf 'appearance theme fixtures: OK\n'
