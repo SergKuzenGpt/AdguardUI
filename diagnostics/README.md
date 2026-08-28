@@ -18,6 +18,8 @@
 
 ## Запуск
 
+Для отправки диагностического `.sh` с Windows используйте `invoke-entware-script.ps1`: он сам выбирает `exe sh` для native CLI Keenetic или прямой `/opt/bin/sh` для BusyBox/Entware SSH. Проверка read-only; при парольном входе возможен второй запрос пароля. Во всех примерах при необходимости замените `RouterHost`, `RouterUser` и `SshPort`.
+
 Передать файл на роутер удобным способом, затем выполнить:
 
 ```sh
@@ -61,8 +63,8 @@ cat /tmp/router-runtime-audit-output.txt
 После явного решения применить исправление передать скрипт в shell роутера тем же способом, что и runtime-аудит:
 
 ```powershell
-Get-Content -Raw -Encoding UTF8 .\diagnostics\apply-vpn-json-escape-fix.sh |
-  ssh -T -p 1992 admin@192.168.7.7 "exe sh"
+.\diagnostics\invoke-entware-script.ps1 `
+  -ScriptPath .\diagnostics\apply-vpn-json-escape-fix.sh
 ```
 
 Затем снова запустить `test-cgi-json.ps1`. Путь к backup будет напечатан скриптом. Для rollback использовать только этот напечатанный путь и сначала проверить его существование.
@@ -72,8 +74,8 @@ Get-Content -Raw -Encoding UTF8 .\diagnostics\apply-vpn-json-escape-fix.sh |
 Передать скрипт в shell роутера без копирования файла на роутер:
 
 ```powershell
-Get-Content -Raw -Encoding UTF8 .\diagnostics\cli-contract-audit.sh |
-  ssh -T -p 1992 admin@192.168.7.7 "exe sh" |
+.\diagnostics\invoke-entware-script.ps1 `
+  -ScriptPath .\diagnostics\cli-contract-audit.sh |
   Tee-Object -FilePath (Join-Path $env:TEMP 'adguardvpn-cli-contract.txt')
 ```
 
@@ -82,8 +84,8 @@ Get-Content -Raw -Encoding UTF8 .\diagnostics\cli-contract-audit.sh |
 ## Возможности среды нового backend
 
 ```powershell
-Get-Content -Raw -Encoding UTF8 .\diagnostics\backend-runtime-audit.sh |
-  ssh -T -p 1992 admin@192.168.7.7 "exe sh" |
+.\diagnostics\invoke-entware-script.ps1 `
+  -ScriptPath .\diagnostics\backend-runtime-audit.sh |
   Tee-Object -FilePath (Join-Path $env:TEMP 'adguardvpn-backend-runtime.txt')
 ```
 
@@ -92,8 +94,8 @@ Get-Content -Raw -Encoding UTF8 .\diagnostics\backend-runtime-audit.sh |
 ## Диагностика parser `locations.list` в Panel v2
 
 ```powershell
-Get-Content -Raw -Encoding UTF8 .\diagnostics\locations-parser-probe-v2.sh |
-  ssh -T -p 1992 admin@192.168.7.7 "exe sh" |
+.\diagnostics\invoke-entware-script.ps1 `
+  -ScriptPath .\diagnostics\locations-parser-probe-v2.sh |
   Tee-Object -FilePath (Join-Path $env:TEMP 'adguardvpn-locations-parser-v2.txt')
 ```
 
@@ -104,8 +106,8 @@ Get-Content -Raw -Encoding UTF8 .\diagnostics\locations-parser-probe-v2.sh |
 Если read-only API v2 сообщает `CLI_ERROR`, запустить сравнение прямого вызова CLI и вызова через GNU `timeout`:
 
 ```powershell
-Get-Content -Raw -Encoding UTF8 .\diagnostics\runner-probe.sh |
-  ssh -T -p 1992 admin@192.168.7.7 "exe sh"
+.\diagnostics\invoke-entware-script.ps1 `
+  -ScriptPath .\diagnostics\runner-probe.sh
 ```
 
 Скрипт вызывает только `status` и чтение режима исключений, ничего не меняет.
@@ -115,8 +117,8 @@ Get-Content -Raw -Encoding UTF8 .\diagnostics\runner-probe.sh |
 Если синхронизация URL-списков сообщает о нераспознанном формате `show`, передайте точный вывод CLI:
 
 ```powershell
-((Get-Content -Raw -Encoding UTF8 .\diagnostics\exclusions-show-probe.sh) -replace "`r`n", "`n") |
-  ssh -T -p 1992 admin@192.168.7.7 "exe sh"
+.\diagnostics\invoke-entware-script.ps1 `
+  -ScriptPath .\diagnostics\exclusions-show-probe.sh
 ```
 
 Скрипт только читает General и Selective через `site-exclusions show`; он не меняет VPN, списки, настройки или файлы роутера.

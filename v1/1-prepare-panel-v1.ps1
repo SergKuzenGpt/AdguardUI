@@ -14,6 +14,9 @@ $ipAddress = $null
 if (-not [System.Net.IPAddress]::TryParse($RouterHost, [ref]$ipAddress) -or $ipAddress.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) {
   throw 'RouterHost must be an IPv4 address because it is used as server.bind in lighttpd.conf.'
 }
+. (Join-Path $PSScriptRoot 'router-shell.ps1')
+$routerShell = Get-RouterEntwareShell -RouterHost $RouterHost -SshPort $SshPort -RouterUser $RouterUser
+Write-Host "SSH shell: $($routerShell.Description)"
 
 $remote = @'
 #!/opt/bin/sh
@@ -150,5 +153,6 @@ $remote = $remote.Replace('__ROUTER_BIND__', $RouterHost)
 # Entware /opt/bin/sh builds treat the trailing CR in `set -eu\r` as an
 # invalid option, so always send the remote script with Unix line endings.
 $remote = $remote.Replace("`r`n", "`n").Replace("`r", "`n")
-$remote | & ssh -T -p $SshPort "${RouterUser}@${RouterHost}" 'exe sh'
-if ($LASTEXITCODE -ne 0) { throw "Preparation failed (ssh exit code $LASTEXITCODE). No panel files were deployed." }
+$sshResult = Invoke-RouterEntwareScript -RouterHost $RouterHost -SshPort $SshPort -RouterUser $RouterUser -RouterShell $routerShell -RemoteScript $remote
+$sshResult.Output | ForEach-Object { Write-Host $_ }
+if ($sshResult.ExitCode -ne 0) { throw "Preparation failed through $($routerShell.Description) (ssh exit code $($sshResult.ExitCode)). Check SSH access and that Entware /opt/bin/sh is available. No panel files were deployed." }
