@@ -1,3 +1,4 @@
+# Последнее обновление: 2026-08-29
 # Банки, инвестиции, платежи и финтех
 # Банки / ВТБ
 vtb.ru
@@ -52,6 +53,13 @@ tbank.ru
 *.tbank.ru
 tinkoff.ru
 *.tinkoff.ru
+t-bank-app.ru
+*.t-bank-app.ru
+t-static.ru
+*.t-static.ru
+cdn-tinkoff.ru
+*.cdn-tinkoff.ru
+preidentity.tbank-online.com
 alfabank.ru
 *.alfabank.ru
 gazprombank.ru
@@ -688,6 +696,7 @@ ourgold.ru
 *.ourgold.ru
 petshop.ru
 *.petshop.ru
+photos.okolo.app
 podrygka.ru
 *.podrygka.ru
 rivegauche.ru
