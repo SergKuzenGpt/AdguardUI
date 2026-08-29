@@ -6,6 +6,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$User = $User.Trim()
+if ($User -notmatch '^[A-Za-z0-9_-]+$') { throw 'User may contain only letters, numbers, underscores, and hyphens.' }
+. (Join-Path $PSScriptRoot 'router-shell.ps1')
 
 # Deliberately limited to Panel v2 daily CLI journals.  It does not touch
 # Panel v1, Panel v2 settings/favourites/assets, or any other router files.
@@ -24,8 +27,11 @@ done
 '@
 
 if ($PSCmdlet.ShouldProcess("${User}@${RouterHost}:${SshPort}", 'Remove only Panel v2 activity-YYYY-MM-DD.jsonl files')) {
-    $remoteScript | ssh -T -p $SshPort "${User}@${RouterHost}" 'exe sh'
-    if ($LASTEXITCODE -ne 0) {
-        throw "Router cleanup failed (ssh exit=$LASTEXITCODE)."
+    $routerShell = Get-RouterEntwareShell -RouterHost $RouterHost -SshPort $SshPort -RouterUser $User
+    Write-Host "SSH shell: $($routerShell.Description)"
+    $sshResult = Invoke-RouterEntwareScript -RouterHost $RouterHost -SshPort $SshPort -RouterUser $User -RouterShell $routerShell -RemoteScript $remoteScript
+    $sshResult.Output | ForEach-Object { Write-Host $_ }
+    if ($sshResult.ExitCode -ne 0) {
+        throw "Router cleanup failed through $($routerShell.Description) (ssh exit code $($sshResult.ExitCode)). Check SSH access and that Entware /opt/bin/sh is available."
     }
 }

@@ -70,6 +70,11 @@ if [ -f /opt/etc/lighttpd/lighttpd.conf ]; then
   grep -E '^[[:space:]]*(server\.(bind|port|document-root)|server\.modules|include|cgi\.|auth\.)' \
     /opt/etc/lighttpd/lighttpd.conf 2>&1 || true
 fi
+for FILE in /opt/etc/lighttpd/conf.d/*; do
+  [ -f "$FILE" ] || continue
+  show_file_meta "$FILE"
+  show_file "$FILE"
+done
 show_command /opt/sbin/lighttpd -tt -f /opt/etc/lighttpd/lighttpd.conf
 show_command /opt/sbin/lighttpd -v
 
@@ -86,6 +91,8 @@ echo '$ ls -ld boot directories'
 ls -ld /opt/etc /opt/etc/init.d /opt/etc/rc.d /opt/etc/rc.d/* 2>&1 || true
 echo '$ process state'
 pidof lighttpd 2>&1 || true
+echo '$ listening sockets'
+netstat -lntp 2>&1 || ss -lntp 2>&1 || true
 ps 2>&1 || true
 
 section 'CGI HTTP test handoff'
@@ -93,8 +100,8 @@ CGI_HOST='127.0.0.1'
 CGI_PORT=''
 
 if [ -f /opt/etc/lighttpd/lighttpd.conf ]; then
-  CONFIG_BIND="$(sed -n 's/^[[:space:]]*server\.bind[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' /opt/etc/lighttpd/lighttpd.conf | tail -n 1)"
-  CONFIG_PORT="$(sed -n 's/^[[:space:]]*server\.port[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' /opt/etc/lighttpd/lighttpd.conf | tail -n 1)"
+  CONFIG_BIND="$(sed -n 's/^[[:space:]]*server\.bind[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' /opt/etc/lighttpd/lighttpd.conf /opt/etc/lighttpd/conf.d/* 2>/dev/null | tail -n 1)"
+  CONFIG_PORT="$(sed -n 's/^[[:space:]]*server\.port[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' /opt/etc/lighttpd/lighttpd.conf /opt/etc/lighttpd/conf.d/* 2>/dev/null | tail -n 1)"
   [ -n "$CONFIG_BIND" ] && CGI_HOST="$CONFIG_BIND"
   [ -n "$CONFIG_PORT" ] && CGI_PORT="$CONFIG_PORT"
 fi

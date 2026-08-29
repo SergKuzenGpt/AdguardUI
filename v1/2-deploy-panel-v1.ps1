@@ -9,6 +9,9 @@ $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 [string]$RouterUser = $RouterUser.Trim()
 if ($RouterUser -notmatch '^[A-Za-z0-9_-]+$') { throw 'RouterUser may contain only letters, numbers, underscores, and hyphens.' }
+. (Join-Path $PSScriptRoot 'router-shell.ps1')
+$routerShell = Get-RouterEntwareShell -RouterHost $RouterHost -SshPort $SshPort -RouterUser $RouterUser
+Write-Host "SSH shell: $($routerShell.Description)"
 $cliHome = if ($RouterUser -eq 'root') { '/opt/root' } else { "/opt/home/$RouterUser" }
 $sourceFiles = [ordered]@{
   'cgi/vpn.cgi'   = Join-Path $root 'panel/cgi/vpn.cgi'
@@ -75,10 +78,11 @@ $remote.Add('ls -1t "$BACKUP_DIR"/panel-v1-*.tgz 2>/dev/null | sed -n "1p" || tr
 $remote.Add("echo '__ADGUARD_VPN_PANEL_V1_DEPLOY_COMPLETE__'")
 
 $remoteScript = $remote -join "`n"
-$sshOutput = @($remoteScript | & ssh -T -p $SshPort "${RouterUser}@${RouterHost}" 'exe sh' 2>&1)
+$sshResult = Invoke-RouterEntwareScript -RouterHost $RouterHost -SshPort $SshPort -RouterUser $RouterUser -RouterShell $routerShell -RemoteScript $remoteScript
+$sshOutput = $sshResult.Output
 $sshOutput | ForEach-Object { Write-Host $_ }
-if ($LASTEXITCODE -ne 0 -or -not ($sshOutput | Where-Object { $_.ToString() -eq '__ADGUARD_VPN_PANEL_V1_DEPLOY_COMPLETE__' })) {
-  throw "Deployment failed or did not complete. Panel v2 was not targeted."
+if ($sshResult.ExitCode -ne 0 -or -not ($sshOutput | Where-Object { $_.ToString() -eq '__ADGUARD_VPN_PANEL_V1_DEPLOY_COMPLETE__' })) {
+  throw "Deployment failed through $($routerShell.Description) (ssh exit code $($sshResult.ExitCode)) or did not complete. Check SSH access and that Entware /opt/bin/sh is available. Panel v2 was not targeted."
 }
 
 Write-Host '===== Panel v1 deployed ====='
