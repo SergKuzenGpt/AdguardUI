@@ -22,6 +22,7 @@ chmod 755 "$TEST_ROOT/bin/adguardvpn-cli"
 
 export PANEL_V2_STATE_DIR="$TEST_ROOT/state"
 export PANEL_V2_URL_HELPER="$URL_HELPER"
+export PANEL_V2_CLI_OUTPUT_HELPER="$SCRIPT_DIR/../panel/backend/cli-output.sh"
 export PANEL_V2_EXCLUSIONS_WORKER="$TEST_ROOT/missing-worker"
 export ADGUARD_VPN_CLI="$TEST_ROOT/bin/adguardvpn-cli"
 
@@ -61,7 +62,24 @@ grep -F 'Content-Type: application/x-ndjson; charset=utf-8' "$download" >/dev/nu
 grep -F '"timestamp_ms":25' "$download" >/dev/null
 grep -F '{not valid json' "$download" >/dev/null
 
+cli_journal="$TEST_ROOT/state/cli-$today.jsonl"
+printf '%s\n' '{"kind":"update","event":"started","job_id":"test-update","timestamp_ms":26}' '{"kind":"cli","action":"cli.update","stdout":"complete output","stderr":"","timestamp_ms":27}' > "$cli_journal"
+full_download="$TEST_ROOT/full-download.out"
+body='{"action":"journal.download"}'
+CONTENT_LENGTH="${#body}" REQUEST_METHOD=POST "$API" <<EOF > "$full_download"
+$body
+EOF
+grep -F 'Content-Disposition: attachment; filename="adguard-vpn-full-' "$full_download" >/dev/null
+grep -F '"timestamp_ms":25' "$full_download" >/dev/null
+grep -F '"job_id":"test-update"' "$full_download" >/dev/null
+grep -F '"stdout":"complete output"' "$full_download" >/dev/null
+grep -F '{not valid json' "$full_download" >/dev/null
+
 rm -f "$journal"
+days="$(request '{"action":"activity.days"}')"
+printf '%s' "$days" | jq -e --arg today "$today" '.data.days | index($today) != null' >/dev/null
+rm -f "$cli_journal"
+
 empty="$(request '{"action":"activity.list","offset":0}')"
 printf '%s' "$empty" | jq -e '.ok == true and .data.entries == [] and .data.next_offset == 0 and .data.has_more == false' >/dev/null
 

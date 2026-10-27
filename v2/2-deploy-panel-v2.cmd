@@ -1,16 +1,13 @@
 @echo off
 setlocal
 set "SCRIPT=%~dp02-deploy-panel-v2.ps1"
+set "PANEL_VERSION=unknown"
+if exist "%~dp0VERSION" set /p "PANEL_VERSION="<"%~dp0VERSION"
 
 echo.
-echo === AdGuard VPN Panel v2 deployment ===
-set "ROUTER_HOST="
-set /p "ROUTER_HOST=Router IP address or hostname: "
-if not defined ROUTER_HOST (
-  echo Router IP address or hostname is required.
-  pause
-  exit /b 1
-)
+echo === AdGuard VPN Panel v%PANEL_VERSION% deployment ===
+set "ROUTER_HOST=%~1"
+if not defined ROUTER_HOST echo Router address: automatic discovery
 
 set "ROUTER_USER="
 set /p "ROUTER_USER=SSH user [admin]: "
@@ -21,7 +18,7 @@ set /p "SSH_PORT=SSH port [1992]: "
 if not defined SSH_PORT set "SSH_PORT=1992"
 
 echo.
-echo Connecting to: %ROUTER_USER%@%ROUTER_HOST%:%SSH_PORT%
+echo SSH user and port: %ROUTER_USER%:%SSH_PORT%
 echo.
 where pwsh.exe >nul 2>&1
 if not errorlevel 1 (

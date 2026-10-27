@@ -6,15 +6,18 @@ export PATH
 HOME=/opt/home/admin
 export HOME XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share" XDG_CACHE_HOME="$HOME/.cache"
 
-CLI="${ADGUARD_VPN_CLI:-/opt/bin/adguardvpn-cli}"
+CLI="${ADGUARD_VPN_CLI:-$(command -v adguardvpn-cli 2>/dev/null)}"
 CURL="${PANEL_V2_CURL:-curl}"
 STATE_DIR="${PANEL_V2_STATE_DIR:-/opt/var/adguard-vpn-panel-v2}"
 URL_HELPER="${PANEL_V2_URL_HELPER:-/opt/share/www/cgi-bin/exclusions-url.sh}"
+CLI_OUTPUT_HELPER="${PANEL_V2_CLI_OUTPUT_HELPER:-/opt/share/www/cgi-bin/cli-output.sh}"
 EXCLUSIONS_DIR="$STATE_DIR/exclusions"
 CONFIG_FILE="$EXCLUSIONS_DIR/state.json"
 STATUS_FILE="$EXCLUSIONS_DIR/status.json"
 LOCK_DIR="$EXCLUSIONS_DIR/lock"
+UPDATE_LOCK_DIR="$STATE_DIR/cli-update.lock"
 ACTIVITY_DIR="$STATE_DIR"
+UPDATE_NOTICE_FILE="$STATE_DIR/cli-update-notice.json"
 SCHEDULER_FILE="${PANEL_V2_SCHEDULER_FILE:-/tmp/adguard-vpn-panel-v2-scheduler.json}"
 SCHEDULER_EVENT_KEY_FILE="${PANEL_V2_SCHEDULER_EVENT_KEY_FILE:-/tmp/adguard-vpn-panel-v2-scheduler-event-key}"
 MAX_BYTES=3145728
@@ -28,6 +31,8 @@ DEFAULT_SELECTIVE_URL='https://gist.githubusercontent.com/SergKuzenGpt/0c1e0d1c7
 
 [ -r "$URL_HELPER" ] || { printf 'Required URL helper is unavailable: %s\n' "$URL_HELPER" >&2; exit 2; }
 . "$URL_HELPER"
+[ -r "$CLI_OUTPUT_HELPER" ] || { printf 'Required CLI output helper is unavailable: %s\n' "$CLI_OUTPUT_HELPER" >&2; exit 2; }
+. "$CLI_OUTPUT_HELPER"
 
 cleanup() {
   [ -n "$TMP_FILES" ] && rm -f $TMP_FILES 2>/dev/null || true
@@ -230,6 +235,12 @@ enqueue_task() {
     jq -cn --argjson status "$current" --arg job_id "$(printf '%s' "$current" | jq -r '.active_job.job_id // empty')" '{accepted:false,already_running:true,job_id:(if $job_id=="" then null else $job_id end),status:$status}'
     return 0
   fi
+  if [ -d "$UPDATE_LOCK_DIR" ]; then
+    rmdir "$LOCK_DIR" 2>/dev/null || true
+    current="$(normalized_status)"
+    jq -cn --argjson status "$current" '{accepted:false,already_running:true,job_id:null,status:$status}'
+    return 0
+  fi
   requested="$(now_ms)"; job_id="$(now_s)-$$"
   printf '%s\n' "$job_id" > "$LOCK_DIR/job_id"
   printf '%s\n' "$(now_s)" > "$LOCK_DIR/created"
@@ -288,11 +299,29 @@ run_cli() {
   CLI_STARTED_MS="$(now_ms)"
   timeout --signal=TERM --kill-after=2s 35 "$CLI" "$@" >"$CLI_OUT" 2>"$CLI_ERR"
   CLI_RC=$?; CLI_DURATION=$(( $(now_ms) - CLI_STARTED_MS )); [ "$CLI_DURATION" -lt 0 ] && CLI_DURATION=0
+  cli_notice_record "$UPDATE_NOTICE_FILE" "$CLI_OUT" "$CLI_ERR" || true
+  record_cli_run "$@"
   return 0
 }
 
+record_cli_run() (
+  umask 077
+  day="$(date +%F 2>/dev/null)"
+  case "$day" in ????-??-??) ;; *) return 0 ;; esac
+  command="$CLI"
+  for argument in "$@"; do command="$command $argument"; done
+  entry="$(jq -cn --arg kind cli --arg origin system --arg action exclusions.worker --arg job_id "${TASK_JOB_ID:-}" --arg command "$command" --rawfile stdout "$CLI_OUT" --rawfile stderr "$CLI_ERR" --argjson exit_code "$CLI_RC" --argjson duration_ms "$CLI_DURATION" --argjson timestamp_ms "$(now_ms)" '{kind:$kind,origin:$origin,action:$action,job_id:(if $job_id=="" then null else $job_id end),command:$command,stdout:$stdout,stderr:$stderr,exit_code:$exit_code,duration_ms:$duration_ms,truncated:false,timestamp_ms:$timestamp_ms}' 2>/dev/null)" || return 0
+  printf '%s\n' "$entry" >> "$ACTIVITY_DIR/cli-$day.jsonl" 2>/dev/null || return 0
+  chmod 600 "$ACTIVITY_DIR/cli-$day.jsonl" 2>/dev/null || true
+  count=0
+  for file in $(ls -1 "$ACTIVITY_DIR"/cli-????-??-??.jsonl 2>/dev/null | sort -r); do
+    count=$((count+1))
+    [ "$count" -le 3 ] || rm -f "$file"
+  done
+)
+
 classify() {
-  operation="$1"; text="$(cat "$CLI_OUT" "$CLI_ERR" 2>/dev/null | tr 'A-Z' 'a-z')"
+  operation="$1"; text="$(cat "$CLI_OUT" "$CLI_ERR" 2>/dev/null | cli_payload | tr 'A-Z' 'a-z')"
   [ "$CLI_RC" -ne 0 ] && { printf error; return; }
   case "$operation" in
     add) case "$text" in *already*exist*) printf already ;; *added*|*success*) printf changed ;; *) printf unknown ;; esac ;;
@@ -342,7 +371,7 @@ parse_show() {
   log show "$mode" 'Получен список CLI' "$(jq -cn --argjson exit_code "$CLI_RC" --argjson duration_ms "$CLI_DURATION" --rawfile stderr "$CLI_ERR" '{exit_code:$exit_code,duration_ms:$duration_ms} + (if $exit_code==0 and ($stderr|length)==0 then {} else {stderr:($stderr|.[0:512])} end)')"
   [ "$CLI_RC" -eq 0 ] || return 1
   case "$mode" in general) expected='Exclusions for GENERAL mode:' ;; selective) expected='Exclusions for SELECTIVE mode:' ;; *) return 1 ;; esac
-  awk -v expected="$expected" '
+  cli_payload < "$CLI_OUT" | awk -v expected="$expected" '
     BEGIN { headers=0; bad=0 }
     {
       line=$0
@@ -358,7 +387,7 @@ parse_show() {
       else bad=1
     }
     END { if (headers != 1 || bad) exit 42 }
-  ' "$CLI_OUT" > "$parsed"
+   ' > "$parsed"
   parse_rc=$?
   if [ "$parse_rc" -ne 0 ]; then
     log show "$mode" 'Нераспознанный формат show' "$(jq -cn --argjson parse_exit "$parse_rc" '{parse_exit:$parse_exit}')"
@@ -551,7 +580,8 @@ scheduled() {
       record_scheduler_event error error 'Ошибка scheduler: не удалось сохранить RAM-состояние' "$schedule" "$last" "$next_attempt" "error|heartbeat|$today|$schedule" || true
       exit 2
     fi
-    record_scheduler_event already_completed success 'Плановый запуск сегодня уже выполнен' "$schedule" "$last" "$next_attempt" "already_completed|$today|$schedule|$last"
+    # This is an expected minute-by-minute scheduler state, not an action. Keep
+    # it in RAM for the status card, but do not add noise to the activity log.
     exit 0
   fi
 

@@ -1,4 +1,4 @@
-# Последнее обновление: 2026-08-29
+# Последнее обновление: 2026-09-01
 # Банки, инвестиции, платежи и финтех
 # Банки / ВТБ
 vtb.ru
@@ -57,9 +57,14 @@ t-bank-app.ru
 *.t-bank-app.ru
 t-static.ru
 *.t-static.ru
+t-pulse.ru
+*.t-pulse.ru
 cdn-tinkoff.ru
 *.cdn-tinkoff.ru
-preidentity.tbank-online.com
+tbank-online.com
+*.tbank-online.com
+tinsurance.ru
+*.tinsurance.ru
 alfabank.ru
 *.alfabank.ru
 gazprombank.ru
@@ -147,6 +152,12 @@ berekebank.kz
 # Банки / Платежи и финтех
 cashoff.ru
 *.cashoff.ru
+cardsmobile.ru
+*.cardsmobile.ru
+koshelek.app
+*.koshelek.app
+zenmoney.ru
+*.zenmoney.ru
 cardstandard.ru
 *.cardstandard.ru
 go2cloud.org
@@ -182,6 +193,8 @@ sberbank.ru
 *.sberbank.ru
 sber.ru
 *.sber.ru
+sbrf.ru
+*.sbrf.ru
 sberbank.com
 *.sberbank.com
 xn--90ai7ab.xn--p1ai
@@ -295,6 +308,10 @@ gosuslugi.gov.ru
 *.gosuslugi.gov.ru
 goskey.ru
 *.goskey.ru
+gu-st.ru
+*.gu-st.ru
+iitrust.ru
+*.iitrust.ru
 gosuslugi82.ru
 *.gosuslugi82.ru
 gosuslugi92.ru
@@ -327,8 +344,12 @@ xn--2020-94damyi5albn6b6i.xn--p1ai
 *.xn--2020-94damyi5albn6b6i.xn--p1ai
 xn--90aedc4atap.xn--80ahmohdapg.xn--80asehdb
 *.xn--90aedc4atap.xn--80ahmohdapg.xn--80asehdb
+sputnik.systems
+*.sputnik.systems
 xn--90aijkdmaud0d.xn--p1ai
 *.xn--90aijkdmaud0d.xn--p1ai
+# Наш дом (sputnik.axmor.com): прямой STUN/DTLS без SNI
+195.211.43.45
 
 # Яндекс
 # Яндекс / Яндекс браузер / static / captcha
@@ -356,6 +377,14 @@ yandex.com
 *.yandex.com
 yandex.md
 *.yandex.md
+eda.yandex
+*.eda.yandex
+meteum.ai
+*.meteum.ai
+network-lc.ru
+*.network-lc.ru
+ya.ru
+*.ya.ru
 # Яндекс / Яндекс metrica / analytics
 mc.edadeal.ru
 *.mc.edadeal.ru
@@ -366,10 +395,32 @@ mc.yandexsport.ru
 # VK / VK
 vk.com
 *.vk.com
+vk.ru
+*.vk.ru
 vk-portal.net
 *.vk-portal.net
 vk.me
 *.vk.me
+userapi.com
+*.userapi.com
+vkuserphoto.ru
+*.vkuserphoto.ru
+okcdn.ru
+*.okcdn.ru
+vkvideo.ru
+*.vkvideo.ru
+vk-cdn.net
+*.vk-cdn.net
+mradx.net
+*.mradx.net
+vk-analytics.ru
+*.vk-analytics.ru
+mycdn.me
+*.mycdn.me
+whitei.net
+*.whitei.net
+studilka.ru
+*.studilka.ru
 # VK / VK прочее
 ok.ru
 *.ok.ru
@@ -378,6 +429,13 @@ ok.ru
 # Связь и мессенджеры / Мессенджеры и коммуникации
 max.ru
 *.max.ru
+oneme.ru
+*.oneme.ru
+# MAX: прямые TLS-соединения без SNI
+155.212.204.90
+155.212.204.150
+155.212.204.194
+matx.duckdns.org
 signal.org
 *.signal.org
 signal.me
@@ -385,6 +443,8 @@ signal.me
 # Связь и мессенджеры / Операторы связи
 mts.ru
 *.mts.ru
+mwscdn.ru
+*.mwscdn.ru
 megafon.ru
 *.megafon.ru
 beeline.ru
@@ -424,6 +484,8 @@ oprosso.net
 *.24h.tv
 ctc.ru
 *.ctc.ru
+stoloto.ru
+*.stoloto.ru
 dom.ru
 *.dom.ru
 fn.rt.ru
@@ -526,6 +588,8 @@ wwnd.space
 *.wwnd.space
 libria.fun
 *.libria.fun
+anilibria.tv
+*.anilibria.tv
 # Kinopoisk / Kinopoisk
 kinopoisk.ru
 *.kinopoisk.ru
@@ -625,6 +689,10 @@ podorozhnik.spb.ru
 *.podorozhnik.spb.ru
 ruparking.com
 *.ruparking.com
+urentbike.ru
+*.urentbike.ru
+wavesend.ru
+*.wavesend.ru
 # Путешествия и транспорт / Ж/д и билеты
 rzd.ru
 *.rzd.ru
@@ -637,6 +705,8 @@ ozon.ru
 *.ozon.ru
 ozone.ru
 *.ozone.ru
+ozonru.me
+*.ozonru.me
 ozonusercontent.com
 *.ozonusercontent.com
 wildberries.ru
@@ -645,6 +715,14 @@ wb.ru
 *.wb.ru
 wildberries.net
 *.wildberries.net
+geobasket.ru
+*.geobasket.ru
+wbbasket.ru
+*.wbbasket.ru
+paywb.com
+*.paywb.com
+wibes.ru
+*.wibes.ru
 lamoda.ru
 *.lamoda.ru
 megamarket.ru
@@ -653,9 +731,19 @@ aliexpress.ru
 *.aliexpress.ru
 beru.ru
 *.beru.ru
+avito.ru
+*.avito.ru
+avito.st
+*.avito.st
+kbapp.ru
+*.kbapp.ru
+onef.pro
+*.onef.pro
 # Магазины и маркетплейсы / Ритейл и lifestyle
 detmir.ru
 *.detmir.ru
+bristol.ru
+*.bristol.ru
 sportmaster.ru
 *.sportmaster.ru
 goldapple.ru
@@ -690,13 +778,14 @@ motherbear.ru
 *.motherbear.ru
 ochkarik.ru
 *.ochkarik.ru
+okolo.app
+*.okolo.app
 ostin.com
 *.ostin.com
 ourgold.ru
 *.ourgold.ru
 petshop.ru
 *.petshop.ru
-photos.okolo.app
 podrygka.ru
 *.podrygka.ru
 rivegauche.ru
@@ -765,6 +854,10 @@ kolbasa.ru
 *.kolbasa.ru
 kuper.ru
 *.kuper.ru
+uds.app
+*.uds.app
+storefrontapp.ru
+*.storefrontapp.ru
 piroginomerodin.ru
 *.piroginomerodin.ru
 seafood-shop.ru
@@ -800,6 +893,18 @@ samokat.ru
 *.samokat.ru
 x5l.ru
 *.x5l.ru
+x5media.ru
+*.x5media.ru
+x5static.net
+*.x5static.net
+fivepost.ru
+*.fivepost.ru
+loevo.ru
+*.loevo.ru
+mm.ru
+*.mm.ru
+otm-r.ru
+*.otm-r.ru
 
 # Здоровье, образование и работа
 # Аптеки и здоровье / Аптеки
@@ -876,14 +981,16 @@ digitaltarget.ru
 *.2tip.ru
 adj.st
 *.adj.st
+adfox.ru
+*.adfox.ru
 adriver.ru
 *.adriver.ru
 avck.ws
 *.avck.ws
 avred.online
 *.avred.online
-bit.ly
-*.bit.ly
+buzzoola.com
+*.buzzoola.com
 clck.ru
 *.clck.ru
 edpmetric.com
@@ -896,6 +1003,8 @@ go.redav.online
 *.go.redav.online
 grfpr.com
 *.grfpr.com
+hybrid.ai
+*.hybrid.ai
 lentaapp.go.link
 *.lentaapp.go.link
 onelink.me
@@ -906,6 +1015,8 @@ samokat.go.link
 *.samokat.go.link
 spadsync.com
 *.spadsync.com
+soloway.ru
+*.soloway.ru
 datago.ru
 *.datago.ru
 adrcntr.com
@@ -918,10 +1029,18 @@ weborama-tech.ru
 *.weborama-tech.ru
 frontend.weborama.fr
 *.frontend.weborama.fr
+tracker-api.my.com
+*.tracker-api.my.com
 # Техсервисы и инфраструктура / Технические и защитные сервисы
 sbbe.group-ib.ru
 *.sbbe.group-ib.ru
 # Техсервисы и инфраструктура / CDN, analytics и tracking
+apptracer.ru
+*.apptracer.ru
+inappstory.ru
+*.inappstory.ru
+tns-counter.ru
+*.tns-counter.ru
 v1.cdnflow.ru
 *.v1.cdnflow.ru
 cdn.rutarget.ru
@@ -941,6 +1060,12 @@ bs.serving-sys.ru
 # Техсервисы и инфраструктура / SaaS и веб-сервисы
 airo.ru
 *.airo.ru
+edna.id
+*.edna.id
+edna.ru
+*.edna.ru
+yclients.com
+*.yclients.com
 bazium.ru
 *.bazium.ru
 bootwood.com
@@ -987,6 +1112,8 @@ unisim.net
 *.unisim.net
 urist24.pro
 *.urist24.pro
+uxfeedback.ru
+*.uxfeedback.ru
 z51.ru
 *.z51.ru
 zingaya.com

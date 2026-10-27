@@ -421,6 +421,10 @@ button { -webkit-tap-highlight-color: transparent; }
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
 h1 { margin: 0; color: var(--text); font-size: 23px; line-height: 1.1; letter-spacing: -.025em; white-space: nowrap; }
 .header-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.cli-update-notice { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0; padding: 10px 14px; border: 1px solid var(--warning); border-radius: var(--radius); background: var(--surface-soft); color: var(--text); }
+.cli-update-notice.hidden { display: none; }
+.cli-update-notice button { flex: 0 0 auto; }
+.cli-update-content { max-width: 520px; }
 
 .panel {
   position: relative;
@@ -580,12 +584,25 @@ input[type="range"] { width: 100%; height: 4px; padding: 0; border: 0; border-ra
 .modal-backdrop { position: absolute; inset: 0; background: var(--modal-backdrop); backdrop-filter: blur(5px); }
 .modal-content { position: relative; width: min(900px, 100%); max-height: calc(100vh - 28px); overflow: auto; padding: 14px 16px; border: 1px solid var(--modal-border); border-radius: 12px; background: linear-gradient(160deg, var(--modal-top), var(--modal-bottom)); box-shadow: var(--shadow), inset 0 1px 0 var(--modal-inset); }
 .diagnostics-content { width: min(720px, 100%); }
+.version-history-content { width: min(640px, 100%); }
 .modal-header { position: sticky; top: -14px; z-index: 4; margin: -14px -16px 12px; padding: 14px 16px 10px; background: linear-gradient(180deg, var(--modal-header) 75%, var(--modal-header-clear)); }
 .modal-title { font-size: 18px; }
 .modal-section { padding: 10px 12px; border: 1px solid var(--border-soft); border-radius: var(--radius); background: var(--modal-section); }
 .modal-section + .modal-section { margin-top: 10px; }
 .section-toolbar { margin-bottom: 7px; }
 .section-toolbar h3, .exclusion-mode h3 { margin: 0; color: var(--text); font-size: 15px; }
+.version-history { display: grid; gap: 10px; }
+.version-history-loading, .version-history-error { margin: 2px 0; color: var(--text-soft); line-height: 1.45; }
+.version-current { padding: 11px 12px; border: 1px solid var(--semantic-success-border); border-radius: var(--radius); background: var(--semantic-success-bg); color: var(--semantic-success-text); }
+.version-current strong { display: block; color: var(--text); font-size: 16px; }
+.version-current span { display: block; margin-top: 3px; font-size: 12px; line-height: 1.4; }
+.version-history-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; border: 1px solid var(--border-soft); border-radius: var(--radius); overflow: hidden; }
+.version-history-item { padding: 10px 12px; background: var(--modal-section); }
+.version-history-item + .version-history-item { border-top: 1px solid var(--border-soft); }
+.version-history-item h3 { margin: 0; color: var(--text); font-size: 14px; }
+.version-history-item time { margin-left: 6px; color: var(--muted); font-size: 11px; font-weight: 500; }
+.version-history-item p { margin: 4px 0 0; color: var(--text-soft); font-size: 12px; line-height: 1.42; }
+.version-history-label { margin: 4px 0 -3px; color: var(--muted); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
 
 .health-status { display: grid; color: var(--text-soft); }
 .health-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 31px; padding: 5px 0; border-bottom: 1px solid var(--border-soft); }
@@ -606,6 +623,7 @@ input[type="range"] { width: 100%; height: 4px; padding: 0; border: 0; border-ra
 .login-link { display: block; margin-top: 12px; padding: 9px 10px; overflow-wrap: anywhere; border: 1px solid var(--login-border); border-radius: var(--radius-sm); background: var(--login-bg); color: var(--login-text); text-decoration: none; }
 .login-link:hover { background: var(--login-hover); }
 .login-expires { margin-top: 8px; color: var(--muted); font-size: 12px; }
+.login-actions { display: flex; margin-top: 12px; }
 
 .exclusions-content { width: min(720px, 100%); }
 .exclusions-toolbar { display: flex; align-items: end; justify-content: space-between; gap: 10px; padding: 10px; border: 1px solid var(--border-soft); border-radius: var(--radius); background: var(--toolbar-bg); }

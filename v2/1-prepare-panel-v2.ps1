@@ -1,6 +1,5 @@
 [CmdletBinding()]
 param(
-  [Parameter(Mandatory)]
   [string]$RouterHost,
   [int]$SshPort = 1992,
   [string]$RouterUser = 'admin'
@@ -10,11 +9,12 @@ $ErrorActionPreference = 'Stop'
 $RouterUser = $RouterUser.Trim()
 if ($RouterUser -notmatch '^[A-Za-z0-9_-]+$') { throw 'RouterUser may contain only letters, numbers, underscores, and hyphens.' }
 
+. (Join-Path $PSScriptRoot 'router-shell.ps1')
+$RouterHost = Resolve-RouterHost -RouterHost $RouterHost -SshPort $SshPort
 $ipAddress = $null
 if (-not [System.Net.IPAddress]::TryParse($RouterHost, [ref]$ipAddress) -or $ipAddress.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) {
   throw 'RouterHost must be an IPv4 address because it is used as server.bind in lighttpd.conf.'
 }
-. (Join-Path $PSScriptRoot 'router-shell.ps1')
 $routerShell = Get-RouterEntwareShell -RouterHost $RouterHost -SshPort $SshPort -RouterUser $RouterUser
 Write-Host "SSH shell: $($routerShell.Description)"
 
@@ -54,7 +54,8 @@ INIT_CREATED=false
 CRON_INIT_CREATED=false
 
 command -v opkg >/dev/null 2>&1
-[ -x /opt/bin/adguardvpn-cli ] || { echo 'ERROR: adguardvpn-cli is not installed.' >&2; exit 2; }
+CLI_BIN="$(command -v adguardvpn-cli 2>/dev/null || true)"
+[ -n "$CLI_BIN" ] && [ -x "$CLI_BIN" ] || { echo 'ERROR: adguardvpn-cli is not installed or not on PATH.' >&2; exit 2; }
 
 # Decide compatibility before installing packages or changing the scheduler.
 if [ -f "$CONFIG" ]; then

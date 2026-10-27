@@ -1,17 +1,14 @@
 @echo off
 setlocal
 set "SCRIPT=%~dp01-prepare-panel-v2.ps1"
+set "PANEL_VERSION=unknown"
+if exist "%~dp0VERSION" set /p "PANEL_VERSION="<"%~dp0VERSION"
 
 echo.
-echo === AdGuard VPN Panel v2 preparation ===
+echo === AdGuard VPN Panel v%PANEL_VERSION% preparation ===
 echo This step installs lighttpd/CGI, jq, timeout and configures a new router.
-set "ROUTER_HOST="
-set /p "ROUTER_HOST=Router IPv4 address: "
-if not defined ROUTER_HOST (
-  echo Router IPv4 address is required.
-  pause
-  exit /b 1
-)
+set "ROUTER_HOST=%~1"
+if not defined ROUTER_HOST echo Router address: automatic discovery
 
 set "ROUTER_USER="
 set /p "ROUTER_USER=SSH user [admin]: "
@@ -22,7 +19,7 @@ set /p "SSH_PORT=SSH port [1992]: "
 if not defined SSH_PORT set "SSH_PORT=1992"
 
 echo.
-echo Connecting to: %ROUTER_USER%@%ROUTER_HOST%:%SSH_PORT%
+echo SSH user and port: %ROUTER_USER%:%SSH_PORT%
 echo.
 where pwsh.exe >nul 2>&1
 if not errorlevel 1 (

@@ -32,6 +32,7 @@ case "${1:-}:${2:-}" in
     upper="$(printf '%s' "$mode" | tr 'a-z' 'A-Z')"
     printf 'Exclusions for %s mode:\n' "$upper"
     cat "$(mode_file "$mode")" 2>/dev/null || true
+    [ "${FAKE_CLI_BAD_SHOW:-0}" = 0 ] || printf '%s\n' 'unexpected CLI footer'
     ;;
   site-exclusions:add)
     target="$(mode_file "$mode")"; touch "$target"
@@ -49,6 +50,13 @@ case "${1:-}:${2:-}" in
     ;;
   *) exit 64 ;;
 esac
+if [ "${FAKE_CLI_UPDATE_BANNER:-0}" = 1 ]; then
+  if [ "${FAKE_CLI_BANNER_STREAM:-stdout}" = stderr ]; then
+    printf '\n%s\n%s\n' '> AdGuard VPN v1.8.2 is now available' 'You can update to the latest version by running `/opt/bin/adguardvpn-cli update`' >&2
+  else
+    printf '\n%s\n%s\n' '> AdGuard VPN v1.8.2 is now available' 'You can update to the latest version by running `/opt/bin/adguardvpn-cli update`'
+  fi
+fi
 EOF
 chmod 755 "$TEST_ROOT/fake-cli/adguardvpn-cli"
 
@@ -79,6 +87,7 @@ export PANEL_V2_STATE_DIR="$TEST_ROOT/state"
 export ADGUARD_VPN_CLI="$TEST_ROOT/fake-cli/adguardvpn-cli"
 export PANEL_V2_CURL="$TEST_ROOT/fake-cli/curl"
 export PANEL_V2_URL_HELPER="$URL_HELPER"
+export PANEL_V2_CLI_OUTPUT_HELPER="$SCRIPT_DIR/../panel/backend/cli-output.sh"
 export PANEL_V2_SCHEDULER_FILE="$TEST_ROOT/scheduler.json"
 export PANEL_V2_SCHEDULER_EVENT_KEY_FILE="$TEST_ROOT/scheduler-event-key"
 export FAKE_CLI_DIR="$TEST_ROOT/fake-cli"
@@ -97,10 +106,20 @@ enqueue_when_free() {
   return 1
 }
 
+read_status() {
+  attempt=0
+  while [ "$attempt" -lt 3 ]; do
+    result="$($WORKER status)" && [ -n "$result" ] && { printf '%s' "$result"; return 0; }
+    attempt=$((attempt+1))
+    sleep 1
+  done
+  return 1
+}
+
 wait_for_idle() {
   attempts=0
   while [ "$attempts" -lt 60 ]; do
-    status="$($WORKER status)"
+    status="$(read_status)"
     [ "$(printf '%s' "$status" | jq -r '.active_job == null')" = true ] && return 0
     attempts=$((attempts+1)); sleep 1
   done
@@ -115,7 +134,7 @@ printf '%s' "$duplicate" | jq -e '.accepted == false and .already_running == tru
 
 i=0
 while [ "$i" -lt 60 ]; do
-  status="$($WORKER status)"
+  status="$(read_status)"
   [ "$(printf '%s' "$status" | jq -r '.active_job == null')" = true ] && break
   i=$((i+1)); sleep 1
 done
@@ -123,9 +142,36 @@ printf '%s' "$status" | jq -e '.last_job.result == "success" and .last_job.faile
 grep -Fx '*.example.com' "$TEST_ROOT/fake-cli/general.txt" >/dev/null
 printf 'fixture: verified wildcard synchronization\n' >&2
 
+export FAKE_CLI_UPDATE_BANNER=1
+enqueue_when_free sync
+wait_for_idle
+status="$(read_status)"
+printf '%s' "$status" | jq -e '.last_job.result == "success" and .last_job.added == 0 and .last_job.removed == 0' >/dev/null
+grep -F 'AdGuard VPN v1.8.2 is now available' "$TEST_ROOT/state"/cli-????-??-??.jsonl >/dev/null
+export FAKE_CLI_BANNER_STREAM=stderr
+enqueue_when_free sync
+wait_for_idle
+status="$(read_status)"
+printf '%s' "$status" | jq -e '.last_job.result == "success" and .last_job.added == 0 and .last_job.removed == 0' >/dev/null
+printf '%s\n' 'stale.example' >> "$TEST_ROOT/fake-cli/general.txt"
+enqueue_when_free sync
+wait_for_idle
+status="$(read_status)"
+printf '%s' "$status" | jq -e '.last_job.result == "success" and .last_job.removed == 1' >/dev/null
+! grep -Fx 'stale.example' "$TEST_ROOT/fake-cli/general.txt" >/dev/null
+cp "$TEST_ROOT/fake-cli/general.txt" "$TEST_ROOT/list-before-bad-show.txt"
+export FAKE_CLI_BAD_SHOW=1
+enqueue_when_free sync
+wait_for_idle
+status="$(read_status)"
+printf '%s' "$status" | jq -e '.last_job.result == "partial" and .last_job.mode_errors == 1' >/dev/null
+cmp "$TEST_ROOT/list-before-bad-show.txt" "$TEST_ROOT/fake-cli/general.txt"
+unset FAKE_CLI_BAD_SHOW
+printf 'fixture: verified update notice in both streams and unknown footer rejection\n' >&2
+
 first_job="$(printf '%s' "$status" | jq -r '.last_job.job_id')"
 rm -f "$TEST_ROOT/state"/activity-????-??-??.jsonl
-after_log_clear="$($WORKER status)"
+after_log_clear="$(read_status)"
 [ "$(printf '%s' "$after_log_clear" | jq -r '.last_job.job_id')" = "$first_job" ]
 printf 'fixture: verified status survives log cleanup\n' >&2
 
@@ -133,7 +179,7 @@ export FAKE_CLI_DELAY=0
 enqueue_when_free sync
 i=0
 while [ "$i" -lt 60 ]; do
-  status="$($WORKER status)"
+  status="$(read_status)"
   [ "$(printf '%s' "$status" | jq -r '.active_job == null')" = true ] && break
   i=$((i+1)); sleep 1
 done
@@ -173,11 +219,10 @@ printf '%s' "$status" | jq -e '.last_job.result == "success" and .last_job.trigg
 scheduled_job="$(printf '%s' "$status" | jq -r '.last_job.job_id')"
 [ -z "$($WORKER scheduled)" ]
 jq -e '.decision == "already_completed" and .last_scheduled_date == $today and .next_attempt_at != null' --arg today "$today" "$PANEL_V2_SCHEDULER_FILE" >/dev/null
-completed_events_before="$(grep -h -c '"decision":"already_completed"' "$TEST_ROOT/state"/activity-????-??-??.jsonl || true)"
+[ "$(grep -h -c '"decision":"already_completed"' "$TEST_ROOT/state"/activity-????-??-??.jsonl 2>/dev/null || true)" = 0 ]
 [ -z "$($WORKER scheduled)" ]
-completed_events_after="$(grep -h -c '"decision":"already_completed"' "$TEST_ROOT/state"/activity-????-??-??.jsonl || true)"
-[ "$completed_events_before" = "$completed_events_after" ]
-after_repeat="$($WORKER status)"
+[ "$(grep -h -c '"decision":"already_completed"' "$TEST_ROOT/state"/activity-????-??-??.jsonl 2>/dev/null || true)" = 0 ]
+after_repeat="$(read_status)"
 [ "$(printf '%s' "$after_repeat" | jq -r '.last_job.job_id')" = "$scheduled_job" ]
 grep -E '"event":"exclusions.sync".*"trigger":"scheduled"' "$TEST_ROOT/state"/activity-????-??-??.jsonl >/dev/null
 printf 'fixture: verified scheduled retry, trigger, and once-per-day guard\n' >&2
@@ -191,7 +236,7 @@ mv "$state_temp" "$TEST_ROOT/state/exclusions/state.json"
 enqueue_when_free sync
 i=0
 while [ "$i" -lt 60 ]; do
-  status="$($WORKER status)"
+  status="$(read_status)"
   [ "$(printf '%s' "$status" | jq -r '.active_job == null')" = true ] && break
   i=$((i+1)); sleep 1
 done
@@ -207,7 +252,7 @@ esac
 enqueue_when_free sync
 i=0
 while [ "$i" -lt 60 ]; do
-  status="$($WORKER status)"
+  status="$(read_status)"
   [ "$(printf '%s' "$status" | jq -r '.active_job == null')" = true ] && break
   i=$((i+1)); sleep 1
 done
@@ -219,7 +264,7 @@ printf 'fixture: verified Gist normalization, migration, and unique cache bustin
 enqueue_when_free clear
 i=0
 while [ "$i" -lt 60 ]; do
-  status="$($WORKER status)"
+  status="$(read_status)"
   [ "$(printf '%s' "$status" | jq -r '.active_job == null')" = true ] && break
   i=$((i+1)); sleep 1
 done
@@ -230,7 +275,7 @@ printf 'fixture: verified clear and preserved sync history\n' >&2
 enqueue_when_free sync
 i=0
 while [ "$i" -lt 60 ]; do
-  status="$($WORKER status)"
+  status="$(read_status)"
   [ "$(printf '%s' "$status" | jq -r '.active_job == null')" = true ] && break
   i=$((i+1)); sleep 1
 done
@@ -241,7 +286,7 @@ printf '<!doctype html>\n<html><body>error</body></html>\n' > "$TEST_ROOT/source
 enqueue_when_free sync
 i=0
 while [ "$i" -lt 60 ]; do
-  status="$($WORKER status)"
+  status="$(read_status)"
   [ "$(printf '%s' "$status" | jq -r '.active_job == null')" = true ] && break
   i=$((i+1)); sleep 1
 done

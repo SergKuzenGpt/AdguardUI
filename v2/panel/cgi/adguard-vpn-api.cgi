@@ -9,18 +9,26 @@ export XDG_CONFIG_HOME="$HOME/.config"
 export XDG_DATA_HOME="$HOME/.local/share"
 export XDG_CACHE_HOME="$HOME/.cache"
 
-CLI="${ADGUARD_VPN_CLI:-/opt/bin/adguardvpn-cli}"
+CLI="${ADGUARD_VPN_CLI:-$(command -v adguardvpn-cli 2>/dev/null)}"
+PANEL_V2_RUNTIME_CLI="$CLI"
+export PANEL_V2_RUNTIME_CLI
 STATE_DIR="${PANEL_V2_STATE_DIR:-/opt/var/adguard-vpn-panel-v2}"
 FAVORITES_FILE="$STATE_DIR/favorites.json"
 SETTINGS_FILE="$STATE_DIR/settings.json"
 LAST_LOCATION_FILE="$STATE_DIR/last-location.json"
 LOCATIONS_CACHE_FILE="$STATE_DIR/locations-cache.json"
+UPDATE_NOTICE_FILE="$STATE_DIR/cli-update-notice.json"
+UPDATE_STATUS_FILE="$STATE_DIR/cli-update-status.json"
+UPDATE_LOCK_DIR="$STATE_DIR/cli-update.lock"
+UPDATE_WORKER="${PANEL_V2_UPDATE_WORKER:-/opt/share/www/cgi-bin/cli-update.sh}"
 LOGIN_OUTPUT_FILE="$STATE_DIR/login.stdout"
 LOGIN_ERROR_FILE="$STATE_DIR/login.stderr"
 LOGIN_EXIT_FILE="$STATE_DIR/login.exit"
 LOGIN_PID_FILE="$STATE_DIR/login.pid"
 LOGIN_STARTED_FILE="$STATE_DIR/login.started"
 LOGIN_RECORDED_FILE="$STATE_DIR/login.recorded"
+LOGIN_INPUT_FIFO="$STATE_DIR/login.input"
+LOGIN_NEXT_CHECK_FILE="$STATE_DIR/login.next-check"
 WEB_DIR=/opt/share/www/vpn-panel
 ASSETS_DIR="$WEB_DIR/assets"
 ACTIVITY_LOCK_DIR=/tmp/adguard-vpn-panel-v2.activity.lock
@@ -34,6 +42,7 @@ EXCLUSIONS_STATE_FILE="$EXCLUSIONS_DIR/state.json"
 EXCLUSIONS_STATUS_FILE="$EXCLUSIONS_DIR/status.json"
 EXCLUSIONS_WORKER="${PANEL_V2_EXCLUSIONS_WORKER:-/opt/share/www/cgi-bin/exclusions-sync.sh}"
 EXCLUSIONS_URL_HELPER="${PANEL_V2_URL_HELPER:-/opt/share/www/cgi-bin/exclusions-url.sh}"
+CLI_OUTPUT_HELPER="${PANEL_V2_CLI_OUTPUT_HELPER:-/opt/share/www/cgi-bin/cli-output.sh}"
 EXCLUSIONS_SCHEDULER_FILE="${PANEL_V2_SCHEDULER_FILE:-/tmp/adguard-vpn-panel-v2-scheduler.json}"
 EXCLUSIONS_SCHEDULER_EVENT_KEY_FILE="${PANEL_V2_SCHEDULER_EVENT_KEY_FILE:-/tmp/adguard-vpn-panel-v2-scheduler-event-key}"
 DEFAULT_GENERAL_URL='https://gist.githubusercontent.com/SergKuzenGpt/3bb2a7a239e7255e063e00ee5abcac80/raw/general.txt'
@@ -41,11 +50,14 @@ DEFAULT_SELECTIVE_URL='https://gist.githubusercontent.com/SergKuzenGpt/0c1e0d1c7
 
 [ -r "$EXCLUSIONS_URL_HELPER" ] || { printf 'Status: 500 Internal Server Error\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nRequired URL helper is unavailable.\n'; exit 2; }
 . "$EXCLUSIONS_URL_HELPER"
+[ -r "$CLI_OUTPUT_HELPER" ] || { printf 'Status: 500 Internal Server Error\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nRequired CLI output helper is unavailable.\n'; exit 2; }
+. "$CLI_OUTPUT_HELPER"
 
 RUN_OUT=''
 RUN_ERR=''
 RUN_DETAILS=''
 RUN_RC=0
+RUN_NOT_LOGGED_IN=false
 RUN_DURATION_MS=0
 RUN_TRUNCATED=false
 LOCK_HELD=false
@@ -63,10 +75,14 @@ cleanup() {
 trap cleanup EXIT HUP INT TERM
 
 send_json() {
+  response="$1"
+  if [ -s "$UPDATE_NOTICE_FILE" ] && jq -e '.version | type == "string"' "$UPDATE_NOTICE_FILE" >/dev/null 2>&1; then
+    response="$(printf '%s' "$response" | jq -c --slurpfile update "$UPDATE_NOTICE_FILE" '. + {update:$update[0]}')"
+  fi
   printf 'Content-Type: application/json\r\n'
   printf 'Cache-Control: no-store\r\n'
   printf 'X-Content-Type-Options: nosniff\r\n\r\n'
-  printf '%s\n' "$1"
+  printf '%s\n' "$response"
 }
 
 error_json() {
@@ -135,10 +151,12 @@ now_ms() {
 }
 
 strip_ansi() {
-  awk '{ gsub(/\033\[[0-9;]*[[:alpha:]]/, ""); print }'
+  cli_payload
 }
 
 run_cli() {
+  run_lock_owned=false
+  if [ "$LOCK_HELD" != true ]; then acquire_lock; run_lock_owned=true; fi
   RUN_OUT="$(mktemp /tmp/adguard-vpn-panel-v2.out.XXXXXX)" || return 125
   RUN_ERR="$(mktemp /tmp/adguard-vpn-panel-v2.err.XXXXXX)" || return 125
   RUN_DETAILS="$(mktemp /tmp/adguard-vpn-panel-v2.details.XXXXXX)" || return 125
@@ -148,6 +166,8 @@ run_cli() {
   # state/DNS files. Limit the JSON diagnostic capture below instead.
   timeout --signal=TERM --kill-after=2s "$CLI_TIMEOUT_SECONDS" "$CLI" "$@" >"$RUN_OUT" 2>"$RUN_ERR"
   RUN_RC=$?
+  RUN_NOT_LOGGED_IN=false
+  if cat "$RUN_OUT" "$RUN_ERR" 2>/dev/null | grep -qiE 'not logged in|please log in'; then RUN_NOT_LOGGED_IN=true; fi
   finished="$(now_ms)"
   RUN_DURATION_MS=$((finished - started))
 
@@ -163,13 +183,15 @@ run_cli() {
     printf '\nstderr:\n'
     head -c "$MAX_CAPTURE_BYTES" "$RUN_ERR" 2>/dev/null
   } > "$RUN_DETAILS"
+  cli_notice_record "$UPDATE_NOTICE_FILE" "$RUN_OUT" "$RUN_ERR" || true
   record_cli_run "$@"
+  [ "$run_lock_owned" = false ] || release_lock
   return 0
 }
 
 run_error() {
   action="$1"
-  if cat "$RUN_OUT" "$RUN_ERR" 2>/dev/null | grep -qiE 'not logged in|please log in'; then
+  if [ "$RUN_NOT_LOGGED_IN" = true ]; then
     record_operation_error "$action" 'Требуется вход в AdGuard VPN'
     error_json "$action" NOT_LOGGED_IN 'AdGuard VPN login is required' "$(cat "$RUN_DETAILS")" "$RUN_RC" "$RUN_DURATION_MS" "$RUN_TRUNCATED"
   fi
@@ -255,9 +277,34 @@ login_url_from_output() {
   sed -n 's/.*\(https:\/\/[^[:space:]]*\).*/\1/p' "$LOGIN_OUTPUT_FILE" | sed -n '1p'
 }
 
+login_next_check_at() {
+  value="$(sed -n 's/.*Next check in \([0-9][0-9]*\)s.*/\1/p' "$LOGIN_OUTPUT_FILE" 2>/dev/null | tail -n 1)"
+  case "$value" in ''|*[!0-9]*) return 0 ;; esac
+  size="$(wc -c < "$LOGIN_OUTPUT_FILE" 2>/dev/null || printf 0)"
+  case "$size" in ''|*[!0-9]*) size=0 ;; esac
+  now="$(now_ms)"
+  previous=''
+  [ -f "$LOGIN_NEXT_CHECK_FILE" ] && previous="$(cat "$LOGIN_NEXT_CHECK_FILE" 2>/dev/null)"
+  case "$previous" in "$value $size "*) printf '%s\n' "${previous#* * }"; return 0 ;; esac
+  deadline=$((now + value * 1000))
+  printf '%s %s %s\n' "$value" "$size" "$deadline" > "$LOGIN_NEXT_CHECK_FILE" 2>/dev/null || true
+  printf '%s\n' "$deadline"
+}
+
+login_outcome() {
+  exit_code="$1"
+  [ "$exit_code" = null ] && { printf '%s' pending; return; }
+  output="$(cat "$LOGIN_OUTPUT_FILE" "$LOGIN_ERROR_FILE" 2>/dev/null)"
+  if printf '%s' "$output" | grep -qi 'already logged in'; then printf '%s' already_authenticated
+  elif [ "$exit_code" -eq 0 ] && printf '%s' "$output" | grep -qi 'successfully logged in\|you are now logged in'; then printf '%s' authenticated
+  else printf '%s' failed
+  fi
+}
+
 record_completed_login() {
   [ -f "$LOGIN_EXIT_FILE" ] || return 0
   [ -f "$LOGIN_RECORDED_FILE" ] && return 0
+  cli_notice_record "$UPDATE_NOTICE_FILE" "$LOGIN_OUTPUT_FILE" "$LOGIN_ERROR_FILE" || true
   exit_code="$(cat "$LOGIN_EXIT_FILE" 2>/dev/null)"
   case "$exit_code" in ''|*[!0-9]*) exit_code=125 ;; esac
   started="$(cat "$LOGIN_STARTED_FILE" 2>/dev/null)"
@@ -285,29 +332,51 @@ login_status_data() {
   login_is_running && running=true
   url="$(login_url_from_output)"
   expires="$(sed -n 's/.*available for \([0-9][0-9]*\) seconds.*/\1/p' "$LOGIN_OUTPUT_FILE" 2>/dev/null | sed -n '1p')"
+  started=''
+  [ -f "$LOGIN_STARTED_FILE" ] && started="$(cat "$LOGIN_STARTED_FILE" 2>/dev/null)"
+  case "$started" in ''|*[!0-9]*) started=null ;; esac
   exit_code=null
   [ -f "$LOGIN_EXIT_FILE" ] && exit_code="$(cat "$LOGIN_EXIT_FILE" 2>/dev/null)"
   case "$exit_code" in ''|*[!0-9]*) exit_code=null ;; esac
-  jq -cn --arg url "$url" --argjson running "$running" --argjson exit_code "$exit_code" --arg expires "$expires" '{login_url:(if $url == "" then null else $url end),running:$running,exit_code:$exit_code,expires_seconds:(if $expires == "" then null else ($expires|tonumber) end)}'
+  [ "$exit_code" = null ] && [ "$started" != null ] && running=true
+  expires_at=null
+  case "$started:$expires" in *[!0-9:]*|*:) ;; *) expires_at=$((started + expires * 1000)) ;; esac
+  next_check_at="$(login_next_check_at)"
+  case "$next_check_at" in ''|*[!0-9]*) next_check_at=null ;; esac
+  speed_up_available=false
+  [ "$running" = true ] && [ -p "$LOGIN_INPUT_FIFO" ] && speed_up_available=true
+  outcome="$(login_outcome "$exit_code")"
+  jq -cn --arg url "$url" --arg outcome "$outcome" --argjson running "$running" --argjson exit_code "$exit_code" --argjson started "$started" --argjson expires_at "$expires_at" --argjson next_check_at "$next_check_at" --argjson speed_up_available "$speed_up_available" --argjson observed_at "$(now_ms)" '{running:$running,login_url:(if $url == "" then null else $url end),started_at_ms:$started,expires_at_ms:$expires_at,next_check_at_ms:$next_check_at,speed_up_available:$speed_up_available,exit_code:$exit_code,outcome:$outcome,observed_at_ms:$observed_at}'
 }
 
 start_login() {
+  [ ! -d "$UPDATE_LOCK_DIR" ] || return 1
   mkdir -p "$STATE_DIR" || return 1
   if login_is_running; then
     login_status_data
     return 0
   fi
-  rm -f "$LOGIN_OUTPUT_FILE" "$LOGIN_ERROR_FILE" "$LOGIN_EXIT_FILE" "$LOGIN_PID_FILE" "$LOGIN_STARTED_FILE" "$LOGIN_RECORDED_FILE"
+  rm -f "$LOGIN_OUTPUT_FILE" "$LOGIN_ERROR_FILE" "$LOGIN_EXIT_FILE" "$LOGIN_PID_FILE" "$LOGIN_STARTED_FILE" "$LOGIN_RECORDED_FILE" "$LOGIN_INPUT_FIFO" "$LOGIN_NEXT_CHECK_FILE"
   umask 077
   : > "$LOGIN_OUTPUT_FILE" || return 1
   : > "$LOGIN_ERROR_FILE" || return 1
+  mkfifo "$LOGIN_INPUT_FIFO" || return 1
   printf '%s\n' "$(now_ms)" > "$LOGIN_STARTED_FILE" || return 1
   (
-    "$CLI" login >"$LOGIN_OUTPUT_FILE" 2>"$LOGIN_ERROR_FILE"
+    exec 3<> "$LOGIN_INPUT_FIFO"
+    "$CLI" login <&3 >"$LOGIN_OUTPUT_FILE" 2>"$LOGIN_ERROR_FILE"
     printf '%s\n' "$?" > "$LOGIN_EXIT_FILE"
+    exec 3>&-
+    rm -f "$LOGIN_INPUT_FIFO"
     record_completed_login
   ) &
   printf '%s\n' "$!" > "$LOGIN_PID_FILE" || return 1
+  login_status_data
+}
+
+speed_up_login() {
+  login_is_running && [ -p "$LOGIN_INPUT_FIFO" ] || return 1
+  printf 's\n' > "$LOGIN_INPUT_FIFO" || return 1
   login_status_data
 }
 
@@ -329,7 +398,7 @@ activity_offset_from_request() {
 activity_days_data() {
   mkdir -p "$STATE_DIR" || return 1
   prune_activity
-  days="$(for file in "$STATE_DIR"/activity-????-??-??.jsonl; do [ -f "$file" ] && basename "$file" | sed 's/^activity-//;s/\.jsonl$//'; done | sort -r | jq -Rsc 'split("\n") | map(select(length > 0))')"
+  days="$(for file in "$STATE_DIR"/activity-????-??-??.jsonl "$STATE_DIR"/cli-????-??-??.jsonl; do [ -f "$file" ] && basename "$file" | sed 's/^activity-//;s/^cli-//;s/\.jsonl$//'; done | sort -u | sort -r | jq -Rsc 'split("\n") | map(select(length > 0))')"
   jq -cn --argjson days "$days" '{days:$days}' > "$DATA_FILE"
 }
 
@@ -379,9 +448,23 @@ send_activity_download() {
   exit 0
 }
 
+send_full_journal_download() {
+  day="$1"
+  activity_file="$(activity_file_for_day "$day")"
+  cli_file="$STATE_DIR/cli-$day.jsonl"
+  printf 'Content-Type: application/x-ndjson; charset=utf-8\r\n'
+  printf 'Content-Disposition: attachment; filename="adguard-vpn-full-%s.jsonl"\r\n' "$day"
+  printf 'Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n'
+  [ ! -f "$activity_file" ] || cat "$activity_file"
+  [ ! -f "$cli_file" ] || cat "$cli_file"
+  exit 0
+}
+
 acquire_lock() {
+  [ ! -d "$UPDATE_LOCK_DIR" ] || error_json "$ACTION" OPERATION_IN_PROGRESS 'CLI update is running' 'Wait for the CLI update to finish.' null 0 false
   mkdir "$LOCK_DIR" 2>/dev/null || error_json "$ACTION" OPERATION_IN_PROGRESS 'Another VPN operation is already running' 'Wait for the active operation to finish and retry.' null 0 false
   LOCK_HELD=true
+  [ ! -d "$UPDATE_LOCK_DIR" ] || error_json "$ACTION" OPERATION_IN_PROGRESS 'CLI update is running' 'Wait for the CLI update to finish.' null 0 false
 }
 
 release_lock() {
@@ -396,12 +479,20 @@ new_data_file() {
 
 status_data() {
   run_cli status || error_json "$ACTION" INTERNAL_ERROR 'Could not start AdGuard VPN CLI' 'Temporary command files could not be created.' null 0 false
-  [ "$RUN_RC" -eq 0 ] || run_error "$ACTION"
+  [ "$RUN_RC" -eq 0 ] && [ "$RUN_NOT_LOGGED_IN" = false ] || run_error "$ACTION"
   cleaned="$(cat "$RUN_OUT" | strip_ansi)"
 
   if printf '%s\n' "$cleaned" | grep -q '^VPN is disconnected'; then
     printf '%s\n' "$cleaned" | awk '/^Warning:/ {print}' | jq -Rsc 'split("\n") | map(select(length > 0))' | \
       jq -c --argjson last_location "$(last_location_data)" '{connected:false,location:null,last_location:$last_location.location,transport_mode:null,interface:null,warnings:.}' > "$DATA_FILE"
+    return 0
+  fi
+
+  if printf '%s\n' "$cleaned" | grep -q '^Reconnecting to '; then
+    location="$(printf '%s\n' "$cleaned" | sed -n 's/^Reconnecting to \(.*\) in .* mode, running on .*$/\1/p' | sed -n '1p')"
+    [ -n "$location" ] || error_json "$ACTION" CLI_OUTPUT_UNRECOGNIZED 'VPN status format is not recognized' "$cleaned" "$RUN_RC" "$RUN_DURATION_MS" "$RUN_TRUNCATED"
+    warnings="$(printf '%s\n' "$cleaned" | awk '/^Warning:/ {print}' | jq -Rsc 'split("\n") | map(select(length > 0))')"
+    jq -cn --arg location "$location" --argjson warnings "$warnings" '{connected:false,reconnecting:true,location:$location,last_location:$location,transport_mode:null,interface:null,warnings:$warnings}' > "$DATA_FILE"
     return 0
   fi
 
@@ -438,7 +529,7 @@ connect_data() {
 
 locations_data() {
   run_cli list-locations || error_json "$ACTION" INTERNAL_ERROR 'Could not start AdGuard VPN CLI' 'Temporary command files could not be created.' null 0 false
-  [ "$RUN_RC" -eq 0 ] || run_error "$ACTION"
+  [ "$RUN_RC" -eq 0 ] && [ "$RUN_NOT_LOGGED_IN" = false ] || run_error "$ACTION"
   cleaned="$(cat "$RUN_OUT" | strip_ansi)"
   # Entware jq is compiled without Oniguruma, so capture()/test() are not
   # available. BusyBox awk parses the padded CLI table; jq only serializes
@@ -479,7 +570,7 @@ locations_data() {
 
 mode_data() {
   run_cli site-exclusions mode || error_json "$ACTION" INTERNAL_ERROR 'Could not start AdGuard VPN CLI' 'Temporary command files could not be created.' null 0 false
-  [ "$RUN_RC" -eq 0 ] || run_error "$ACTION"
+  [ "$RUN_RC" -eq 0 ] && [ "$RUN_NOT_LOGGED_IN" = false ] || run_error "$ACTION"
   mode="$(cat "$RUN_OUT" | strip_ansi | sed -n 's/^Current exclusion mode is \(.*\)$/\1/p' | tr 'A-Z' 'a-z' | sed -n '1p')"
   case "$mode" in
     general|selective) jq -cn --arg value "$mode" '{value:$value}' > "$DATA_FILE" ;;
@@ -679,10 +770,74 @@ start_exclusions_task() {
   printf '%s' "$result"
 }
 
+update_status_data() {
+  if [ -d "$UPDATE_LOCK_DIR" ]; then
+    pid="$(cat "$UPDATE_LOCK_DIR/pid" 2>/dev/null)"
+    created="$(cat "$UPDATE_LOCK_DIR/created" 2>/dev/null)"
+    case "$pid" in ''|*[!0-9]*)
+      case "$created" in ''|*[!0-9]*) created=0 ;; esac
+      if [ "$(( $(date +%s) - created ))" -gt 30 ]; then pid=0; else pid=1; fi
+      ;;
+    esac
+    if [ "$pid" -eq 0 ] || { [ "$pid" -ne 1 ] && ! kill -0 "$pid" 2>/dev/null; }; then
+      job_id="$(cat "$UPDATE_LOCK_DIR/job_id" 2>/dev/null)"
+      if [ -n "$job_id" ] && [ -s "$UPDATE_STATUS_FILE" ] && jq -e '.result == "running"' "$UPDATE_STATUS_FILE" >/dev/null 2>&1; then
+        update_log_file="$(jq -r '.log_file // empty' "$UPDATE_STATUS_FILE" 2>/dev/null)"
+        [ -n "$update_log_file" ] || update_log_file="$STATE_DIR/cli-$(date +%F).jsonl"
+        entry="$(jq -cn --arg kind update --arg event interrupted --arg job_id "$job_id" --arg phase interrupted --arg message 'Update worker stopped unexpectedly' --argjson timestamp_ms "$(now_ms)" '{kind:$kind,event:$event,job_id:$job_id,phase:$phase,message:$message,timestamp_ms:$timestamp_ms}' 2>/dev/null)" || entry=''
+        [ -z "$entry" ] || { printf '%s\n' "$entry" >> "$update_log_file"; chmod 600 "$update_log_file"; }
+        activity_entry="$(jq -cn --arg kind event --arg event cli.update --arg job_id "$job_id" --arg phase interrupted --arg label 'Обновление CLI прервано' --arg result error --arg log_file "$update_log_file" --argjson timestamp_ms "$(now_ms)" '{kind:$kind,event:$event,job_id:$job_id,phase:$phase,label:$label,result:$result,log_file:$log_file,timestamp_ms:$timestamp_ms}' 2>/dev/null)" || activity_entry=''
+        [ -z "$activity_entry" ] || { printf '%s\n' "$activity_entry" >> "$(activity_file_for_day "$(date +%F)")"; chmod 600 "$(activity_file_for_day "$(date +%F)")"; }
+      fi
+      rm -f "$UPDATE_LOCK_DIR/job_id" "$UPDATE_LOCK_DIR/pid" "$UPDATE_LOCK_DIR/created" 2>/dev/null || true
+      rmdir "$UPDATE_LOCK_DIR" 2>/dev/null || true
+      if [ -s "$UPDATE_STATUS_FILE" ]; then
+        temp="$(mktemp "$STATE_DIR/.cli-update-status.XXXXXX")"
+        jq -c 'if .result == "running" then .result="error" | .phase="interrupted" | .message="Обновление прервано; проверьте CLI и резервную копию" else . end' "$UPDATE_STATUS_FILE" > "$temp" && mv -f "$temp" "$UPDATE_STATUS_FILE"
+        rm -f "$temp"
+      fi
+    fi
+  fi
+  [ -s "$UPDATE_STATUS_FILE" ] && cat "$UPDATE_STATUS_FILE" || printf '%s\n' '{"result":"idle"}'
+}
+
+start_cli_update() {
+  [ -s "$UPDATE_NOTICE_FILE" ] && jq -e '.version | type == "string"' "$UPDATE_NOTICE_FILE" >/dev/null 2>&1 || return 2
+  [ -x "$UPDATE_WORKER" ] || return 2
+  mkdir "$UPDATE_LOCK_DIR" 2>/dev/null || return 3
+  if [ -d "$LOCK_DIR" ] || [ -d "$EXCLUSIONS_DIR/lock" ] || login_is_running; then
+    rmdir "$UPDATE_LOCK_DIR" 2>/dev/null || true
+    return 3
+  fi
+  job_id="$(date +%s)-$$"
+  if ! { printf '%s\n' "$job_id" > "$UPDATE_LOCK_DIR/job_id" && printf '%s\n' "$(date +%s)" > "$UPDATE_LOCK_DIR/created"; }; then
+    rm -f "$UPDATE_LOCK_DIR/job_id" "$UPDATE_LOCK_DIR/created"; rmdir "$UPDATE_LOCK_DIR" 2>/dev/null || true
+    return 2
+  fi
+  umask 077
+  if ! jq -cn --arg id "$job_id" '{job_id:$id,phase:"queued",result:"running",message:"Обновление поставлено в очередь"}' > "$UPDATE_STATUS_FILE"; then
+    rm -f "$UPDATE_LOCK_DIR/job_id" "$UPDATE_LOCK_DIR/created"; rmdir "$UPDATE_LOCK_DIR" 2>/dev/null || true
+    return 2
+  fi
+  "$UPDATE_WORKER" run "$job_id" </dev/null >/dev/null 2>&1 &
+  printf '%s\n' "$job_id"
+}
+
 require_prerequisites
 read_request
 
 case "$ACTION" in
+  cli.update.status)
+    ok_json "$ACTION" "$(update_status_data)"
+    ;;
+  cli.update.start)
+    job_id="$(start_cli_update)"; update_rc=$?
+    case "$update_rc" in
+      0) ok_json "$ACTION" "$(jq -cn --arg id "$job_id" '{job_id:$id,result:"running"}')" ;;
+      3) error_json "$ACTION" OPERATION_IN_PROGRESS 'Another CLI operation is running' 'Wait for the current operation to finish.' null 0 false ;;
+      *) error_json "$ACTION" UPDATE_UNAVAILABLE 'No CLI update is available' 'An update must first be detected in a normal CLI response.' null 0 false ;;
+    esac
+    ;;
   vpn.status.get)
     new_data_file
     status_data
@@ -761,6 +916,10 @@ case "$ACTION" in
   auth.login.status)
     ok_json "$ACTION" "$(login_status_data)"
     ;;
+  auth.login.speed)
+    login="$(speed_up_login)" || error_json "$ACTION" LOGIN_NOT_ACTIVE 'No active AdGuard VPN login' 'Start a login before requesting an immediate check.' null 0 false
+    ok_json "$ACTION" "$login"
+    ;;
   panel.status.refresh)
     new_data_file
     status_data
@@ -816,6 +975,10 @@ case "$ACTION" in
     day="$(activity_day_from_request)" || error_json "$ACTION" INVALID_DATE 'Invalid journal date' 'Use YYYY-MM-DD.' null 0 false
     send_activity_download "$day"
     ;;
+  journal.download)
+    day="$(activity_day_from_request)" || error_json "$ACTION" INVALID_DATE 'Invalid journal date' 'Use YYYY-MM-DD.' null 0 false
+    send_full_journal_download "$day"
+    ;;
   activity.days)
     new_data_file
     activity_days_data || error_json "$ACTION" STORAGE_ERROR 'Could not read activity journal' 'The panel storage is unavailable.' null 0 false
@@ -831,7 +994,7 @@ case "$ACTION" in
     acquire_lock
     run_cli site-exclusions mode "$mode" || error_json "$ACTION" INTERNAL_ERROR 'Could not start AdGuard VPN CLI' 'Temporary command files could not be created.' null 0 false
     release_lock
-    [ "$RUN_RC" -eq 0 ] || run_error "$ACTION"
+    [ "$RUN_RC" -eq 0 ] && [ "$RUN_NOT_LOGGED_IN" = false ] || run_error "$ACTION"
     if cat "$RUN_OUT" | strip_ansi | grep -qi 'already[[:space:]].*\(set\|selected\)'; then
       outcome=already_selected
       case "$mode" in general) label='Режим уже выбран: General' ;; selective) label='Режим уже выбран: Selective' ;; esac
@@ -850,7 +1013,7 @@ case "$ACTION" in
       vpn.disconnect) run_cli disconnect ;;
     esac
     release_lock
-    [ "$RUN_RC" -eq 0 ] || run_error "$ACTION"
+    [ "$RUN_RC" -eq 0 ] && [ "$RUN_NOT_LOGGED_IN" = false ] || run_error "$ACTION"
     new_data_file
     case "$ACTION" in
       vpn.disconnect) status_data ;;
@@ -887,7 +1050,7 @@ case "$ACTION" in
     acquire_lock
     run_cli connect --location "$target"
     release_lock
-    [ "$RUN_RC" -eq 0 ] || run_error "$ACTION"
+    [ "$RUN_RC" -eq 0 ] && [ "$RUN_NOT_LOGGED_IN" = false ] || run_error "$ACTION"
     new_data_file
     if ! connect_data; then
       new_data_file

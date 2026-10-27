@@ -1,4 +1,5 @@
 const API_URL = '/cgi-bin/vpn.cgi';
+const PANEL_VERSION = '2.6.2';
 const q = (id) => document.getElementById(id);
 
 const countryTranslations = { Ukraine:'Украина', Lithuania:'Литва', Moldova:'Молдова', Estonia:'Эстония', Poland:'Польша', Sweden:'Швеция', Romania:'Румыния', Czechia:'Чехия', Denmark:'Дания', Austria:'Австрия', Latvia:'Латвия', Russia:'Россия', Slovakia:'Словакия', Bulgaria:'Болгария', Croatia:'Хорватия', Germany:'Германия', Belgium:'Бельгия', Italy:'Италия', Switzerland:'Швейцария', 'United Kingdom':'Великобритания', France:'Франция', Netherlands:'Нидерланды', Finland:'Финляндия', Kazakhstan:'Казахстан', Spain:'Испания', Norway:'Норвегия', Luxembourg:'Люксембург', Ireland:'Ирландия', Serbia:'Сербия', Egypt:'Египет', Hungary:'Венгрия', Greece:'Греция', Turkey:'Турция', Portugal:'Португалия', Iceland:'Исландия', Cyprus:'Кипр', Israel:'Израиль', 'United States':'США', Canada:'Канада', Nepal:'Непал', Nigeria:'Нигерия', UAE:'ОАЭ', Mexico:'Мексика', China:'Китай', 'South Korea':'Южная Корея', Colombia:'Колумбия', Thailand:'Таиланд', Taiwan:'Тайвань', Singapore:'Сингапур', Vietnam:'Вьетнам', Cambodia:'Камбоджа', 'South Africa':'ЮАР', Philippines:'Филиппины', India:'Индия', Chile:'Чили', Brazil:'Бразилия', Indonesia:'Индонезия', Argentina:'Аргентина', Japan:'Япония', 'Hong Kong':'Гонконг', 'New Zealand':'Новая Зеландия', Peru:'Перу', Australia:'Австралия' };
@@ -7,8 +8,11 @@ const countriesLc = Object.fromEntries(Object.entries(countryTranslations).map((
 const citiesLc = Object.fromEntries(Object.entries(cityTranslations).map(([key, value]) => [key.toLowerCase(), value]));
 const regionNames = typeof Intl.DisplayNames === 'function' ? new Intl.DisplayNames(['ru'], { type: 'region' }) : null;
 
-const state = { locations: [], favorites: new Set(), filter: '', currentStatus: null, currentMode: null, recentActions: [], activityOffset: 0, activityHasMore: false, healthExpanded: false, appearance: null, appearanceReady: false, busy: false, toastTimer: null, loginTimer: null, exclusionsTimer: null, exclusionsJobId: null, exclusionsPollFailures: 0, exclusions: null };
-const el = Object.fromEntries(['statusPanel','statusOrb','statusBadge','locationBadge','locationRow','locationLabel','modeText','locationsBody','recentPreview','recentActions','activityDay','btnDownloadActivity','btnClearActivity','btnLoadMoreActivity','toast','btnLogin','loginModal','btnCloseLogin','loginHint','loginLink','loginExpires','loginProgress','btnDiagnostics','diagnosticsModal','btnCloseDiagnostics','btnExclusions','exclusionsModal','btnCloseExclusions','btnExclusionsSync','exclusionsSchedule','btnSaveExclusionsSchedule','exclusionsSchedulerStatus','exclusionsSchedulerDecision','exclusionsSchedulerDetails','exclusionsTaskStatus','exclusionsTaskTitle','exclusionsTaskStats','exclusionsTaskMessage','exclusionsProgress','exclusionsProgressBar','generalExclusionsUrl','selectiveExclusionsUrl','btnSaveGeneralUrl','btnSaveSelectiveUrl','generalExclusionsState','selectiveExclusionsState','generalExclusionsSummary','selectiveExclusionsSummary','btnClearExclusions','btnRefreshStatus','btnRefreshLocations','btnRefreshHealth','healthStatus','btnConnectLast','btnFastest','btnDisconnect','btnModeGeneral','btnModeSelective','btnThemeEvening','btnThemeNight','btnThemeDay','btnClearFilter','filterInput','rangeOpacity','rangeBgSize','rangeBgX','rangeBgY','valueOpacity','valueBgSize','valueBgX','valueBgY','inputFilePoster','inputFileFavicon','posterFileName','faviconFileName','btnUploadPoster','btnUploadFavicon'].map((id) => [id, q(id)]));
+const state = { locations: [], favorites: new Set(), filter: '', currentStatus: null, currentMode: null, recentActions: [], activityOffset: 0, activityHasMore: false, healthExpanded: false, appearance: null, appearanceReady: false, busy: false, toastTimer: null, authRequired: false, loginTimer: null, loginClockTimer: null, loginData: null, exclusionsTimer: null, exclusionsJobId: null, exclusionsPollFailures: 0, exclusions: null, updateNotice: null, updateStatus: null, updateTimer: null };
+const el = Object.fromEntries(['statusPanel','statusOrb','statusBadge','locationBadge','locationRow','locationLabel','modeText','locationsBody','recentPreview','recentActions','activityDay','btnDownloadActivity','btnClearActivity','btnLoadMoreActivity','toast','btnLogin','loginModal','btnCloseLogin','loginHint','loginLink','loginExpires','loginProgress','btnDiagnostics','diagnosticsModal','btnCloseDiagnostics','btnVersionHistory','versionHistoryModal','btnCloseVersionHistory','versionHistory','btnExclusions','exclusionsModal','btnCloseExclusions','btnExclusionsSync','exclusionsSchedule','btnSaveExclusionsSchedule','exclusionsSchedulerStatus','exclusionsSchedulerDecision','exclusionsSchedulerDetails','exclusionsTaskStatus','exclusionsTaskTitle','exclusionsTaskStats','exclusionsTaskMessage','exclusionsProgress','exclusionsProgressBar','generalExclusionsUrl','selectiveExclusionsUrl','btnSaveGeneralUrl','btnSaveSelectiveUrl','generalExclusionsState','selectiveExclusionsState','generalExclusionsSummary','selectiveExclusionsSummary','btnClearExclusions','btnRefreshStatus','btnRefreshLocations','btnRefreshHealth','healthStatus','btnConnectLast','btnFastest','btnDisconnect','btnModeGeneral','btnModeSelective','btnThemeEvening','btnThemeNight','btnThemeDay','btnClearFilter','filterInput','rangeOpacity','rangeBgSize','rangeBgX','rangeBgY','valueOpacity','valueBgSize','valueBgX','valueBgY','inputFilePoster','inputFileFavicon','posterFileName','faviconFileName','btnUploadPoster','btnUploadFavicon'].map((id) => [id, q(id)]));
+
+el.btnLoginSpeed = q('btnLoginSpeed');
+el.cliUpdateNotice = q('cliUpdateNotice'); el.cliUpdateMessage = q('cliUpdateMessage'); el.btnCliUpdate = q('btnCliUpdate'); el.cliUpdateModal = q('cliUpdateModal'); el.btnCloseCliUpdate = q('btnCloseCliUpdate'); el.cliUpdateConfirmText = q('cliUpdateConfirmText'); el.btnConfirmCliUpdate = q('btnConfirmCliUpdate');
 
 const APPEARANCE_MAX_OPACITY = 0.9;
 const clampAppearanceOpacity = (value) => Math.min(APPEARANCE_MAX_OPACITY, Math.max(0, Number(value) || 0));
@@ -61,6 +65,35 @@ function updateAppearanceOutputs() {
 }
 function updateFileName(input, output) { output.textContent = input.files?.[0]?.name || 'Файл не выбран'; }
 
+function setAuthRequired(value) {
+  state.authRequired = value === true;
+  el.btnLogin.disabled = state.busy || state.updateStatus?.result === 'running' || !state.authRequired;
+  el.btnLogin.title = state.authRequired ? 'Требуется вход в AdGuard VPN.' : 'Станет доступна, если CLI сообщит, что требуется вход.';
+}
+function renderUpdateNotice() {
+  const available = /^\d+(?:\.\d+)+(?:[-+][A-Za-z0-9.-]+)?$/.test(state.updateNotice?.version || '');
+  const running = state.updateStatus?.result === 'running';
+  const failed = state.updateStatus?.result === 'error';
+  el.cliUpdateNotice.classList.toggle('hidden', !available && !running);
+   el.cliUpdateMessage.textContent = running ? (state.updateStatus?.message || 'Обновление CLI выполняется…') : failed ? `Обновление не завершено: ${state.updateStatus.message || 'ошибка'}. ${state.updateStatus.backup ? `Резервная копия: ${state.updateStatus.backup}.` : ''} ${state.updateStatus.log_file ? `Файловый журнал: ${state.updateStatus.log_file}` : ''}` : `Доступна новая версия AdGuard VPN CLI: ${state.updateNotice?.version || ''}`;
+  el.btnCliUpdate.disabled = state.busy || !available || running;
+}
+function setUpdateNotice(notice) { state.updateNotice = notice?.version ? notice : null; renderUpdateNotice(); }
+function renderUpdateStatus(status) {
+  const previous = state.updateStatus?.result;
+  state.updateStatus = status || null;
+  if (status?.result === 'success') state.updateNotice = null;
+  renderUpdateNotice();
+  updateSmartButtons(); renderLocationSelection(); setAuthRequired(state.authRequired);
+  if (previous === 'running' && status?.result === 'success') showToast(status.message || 'CLI обновлён', 'success', 4200);
+  if (previous === 'running' && status?.result === 'error') showToast(status.message || 'Обновление CLI не завершено', 'error-toast', 6000);
+}
+async function pollCliUpdate() {
+  window.clearTimeout(state.updateTimer);
+  try { renderUpdateStatus(await api('cli.update.status')); }
+  catch (error) { showToast(error.message, 'error-toast', 4200); }
+  if (state.updateStatus?.result === 'running') state.updateTimer = window.setTimeout(pollCliUpdate, 2500);
+}
 function showToast(message, type = 'info', duration = 2200) {
   window.clearTimeout(state.toastTimer); el.toast.textContent = message; el.toast.className = `toast ${type}`; requestAnimationFrame(() => el.toast.classList.add('show'));
   if (duration) state.toastTimer = window.setTimeout(() => { el.toast.className = 'toast hidden'; }, duration);
@@ -86,27 +119,71 @@ function cliSummary(item) {
   return { label:'Команда VPN выполнена', result:'success' };
 }
 function rawCliOutput(item) { return ['command:', item.command || '', `exit=${item.exit_code}; duration_ms=${item.duration_ms}; truncated=${item.truncated}`, 'stdout:', item.stdout || '', 'stderr:', item.stderr || ''].join('\n'); }
+function versionHistoryMarkup(history) {
+  const releases = Array.isArray(history?.releases) ? history.releases : [];
+  const prehistory = Array.isArray(history?.prehistory) ? history.prehistory : [];
+  const releaseItems = releases.map((entry) => `<li class="version-history-item"><h3>v${escapeHtml(entry.version)}<time datetime="${escapeHtml(entry.date)}">${escapeHtml(entry.date)}</time></h3><p>${escapeHtml(entry.summary)}</p></li>`).join('');
+  const prehistoryItems = prehistory.map((entry) => `<li class="version-history-item"><h3>${escapeHtml(entry.title)}<time datetime="${escapeHtml(entry.date)}">${escapeHtml(entry.date)}</time></h3><p>${escapeHtml(entry.summary)}</p></li>`).join('');
+  return `<section class="version-current"><strong>Текущая версия: v${escapeHtml(history?.current_version || PANEL_VERSION)}</strong><span>${escapeHtml(releases[0]?.summary || 'История релизов панели.')}</span></section><p class="version-history-label">Релизы v2</p><ul class="version-history-list">${releaseItems}</ul><p class="version-history-label">Предыстория</p><ul class="version-history-list">${prehistoryItems}</ul>`;
+}
+function renderVersionHistoryFallback() {
+  el.versionHistory.innerHTML = `<section class="version-current"><strong>Текущая версия: v${PANEL_VERSION}</strong><span>История версий временно недоступна; работа панели не затронута.</span></section><p class="version-history-error">Не удалось загрузить файл истории версий.</p>`;
+}
+async function openVersionHistory() {
+  el.versionHistoryModal.classList.remove('hidden');
+  el.btnCloseVersionHistory.focus();
+  el.versionHistory.innerHTML = '<p class="version-history-loading">Загружаем историю версий…</p>';
+  try {
+    const response = await fetch(`/vpn-panel/version-history.json?v=${PANEL_VERSION}`, { cache:'no-store' });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const history = await response.json();
+    if (history?.current_version !== PANEL_VERSION || !Array.isArray(history.releases) || !Array.isArray(history.prehistory)) throw new Error('Invalid version history');
+    el.versionHistory.innerHTML = versionHistoryMarkup(history);
+  } catch (_) {
+    renderVersionHistoryFallback();
+  }
+}
+function activityEntryKey(item) {
+  return [item.timestamp_ms, item.kind, item.job_id || '', item.action || item.event || item.stage || '', item.mode || '', item.label || item.message || ''].join('|');
+}
+function uniqueActivityEntries(entries) {
+  const seen = new Set();
+  return entries.filter((item) => {
+    const key = activityEntryKey(item);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
 function renderRecentActions() {
   const renderCli = (item) => {
     const time = new Date(item.timestamp_ms).toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit' });
     const summary = cliSummary(item), duration = Number(item.duration_ms) > 0 ? ` · ${Math.ceil(Number(item.duration_ms) / 1000)} сек` : '';
     return `<li class="recent-${escapeHtml(summary.result)}"><span class="recent-time">${escapeHtml(time)}</span><span class="recent-text"><strong>${escapeHtml(summary.label)}</strong>${escapeHtml(duration)}<details class="cli-output"><summary>Вывод CLI</summary><pre>${escapeHtml(rawCliOutput(item))}</pre></details></span></li>`;
   };
-  const cliEntries = state.recentActions.filter((item) => item.kind === 'cli').slice().reverse();
-  const syncEntries = state.recentActions.filter((item) => item.kind === 'exclusions-sync').slice().reverse().map((item) => {
+  const renderSync = (item) => {
     const detail = Object.fromEntries(Object.entries({ stage:item.stage, job_id:item.job_id, type:item.type, trigger:item.trigger, mode:item.mode, result:item.result, exit_code:item.exit_code, duration_ms:item.duration_ms, bytes:item.bytes, source_lines:item.source_lines, cli_lines:item.cli_lines, add:item.add, remove:item.remove, added:item.added, removed:item.removed, failed:item.failed, mode_errors:item.mode_errors, warnings:item.warnings, command_errors:item.command_errors, batch_size:item.batch_size, stdout:item.stdout, stderr:item.stderr }).filter(([, value]) => value != null && value !== ''));
     const details = Object.keys(detail).length ? `<details class="cli-output"><summary>Детали</summary><pre>${escapeHtml(JSON.stringify(detail, null, 2))}</pre></details>` : '';
     return `<li class="recent-${escapeHtml(item.result === 'partial' || (item.exit_code != null && Number(item.exit_code) !== 0) ? 'error' : 'success')}"><span class="recent-time">${escapeHtml(new Date(item.timestamp_ms).toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit' }))}</span><span class="recent-text"><strong>${escapeHtml(item.message || 'Синхронизация исключений')}</strong>${item.mode ? ` · ${escapeHtml(modeLabel(item.mode))}` : ''}${item.duration_ms ? ` · ${Math.ceil(Number(item.duration_ms) / 1000)} сек` : ''}${details}</span></li>`;
-  });
-  const syncSummaryEntries = state.recentActions.filter((item) => item.kind === 'event' && item.event === 'exclusions.sync').slice().reverse().map((item) => `<li class="recent-${escapeHtml(item.result === 'success' ? 'success' : 'error')}"><span class="recent-time">${escapeHtml(new Date(item.timestamp_ms).toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit' }))}</span><span class="recent-text"><strong>${escapeHtml(item.label)}</strong>${item.trigger ? ` · ${escapeHtml(item.trigger === 'scheduled' ? 'По расписанию' : item.trigger === 'manual' ? 'Вручную' : item.trigger)}` : ''}</span></li>`);
-  const schedulerEntries = state.recentActions.filter((item) => item.kind === 'event' && (item.event === 'exclusions.scheduler' || item.event === 'exclusions.schedule.save')).slice().reverse().map((item) => {
+  };
+  const renderSyncSummary = (item) => `<li class="recent-${escapeHtml(item.result === 'success' ? 'success' : 'error')}"><span class="recent-time">${escapeHtml(new Date(item.timestamp_ms).toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit' }))}</span><span class="recent-text"><strong>${escapeHtml(item.label)}</strong>${item.trigger ? ` · ${escapeHtml(item.trigger === 'scheduled' ? 'По расписанию' : item.trigger === 'manual' ? 'Вручную' : item.trigger)}` : ''}</span></li>`;
+  const renderCliUpdate = (item) => `<li class="recent-${escapeHtml(item.result === 'error' ? 'error' : 'success')}"><span class="recent-time">${escapeHtml(new Date(item.timestamp_ms).toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit' }))}</span><span class="recent-text"><strong>${escapeHtml(item.label)}</strong>${item.log_file ? `<small> · Файловый журнал: ${escapeHtml(item.log_file)}</small>` : ''}</span></li>`;
+  const renderScheduler = (item) => {
     const detail = Object.fromEntries(Object.entries({ schedule:item.schedule, previous_schedule:item.previous_schedule, last_scheduled_date:item.last_scheduled_date, decision:item.decision, next_attempt_at:item.next_attempt_at, trigger:item.trigger, daily_guard_reset:item.daily_guard_reset }).filter(([, value]) => value != null && value !== ''));
     const details = Object.keys(detail).length ? `<details class="cli-output"><summary>Детали scheduler</summary><pre>${escapeHtml(JSON.stringify(detail, null, 2))}</pre></details>` : '';
     return `<li class="recent-${escapeHtml(item.result === 'error' ? 'error' : 'success')}"><span class="recent-time">${escapeHtml(new Date(item.timestamp_ms).toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit' }))}</span><span class="recent-text"><strong>${escapeHtml(item.label || 'Решение scheduler')}</strong>${details}</span></li>`;
-  });
-  const diagnosticEntries = [...cliEntries.map(renderCli), ...syncEntries, ...syncSummaryEntries, ...schedulerEntries];
+  };
+  const activityEntries = uniqueActivityEntries(state.recentActions).slice().sort((left, right) => Number(right.timestamp_ms) - Number(left.timestamp_ms));
+  const diagnosticEntries = activityEntries.map((item) => {
+    if (item.kind === 'cli') return renderCli(item);
+    if (item.kind === 'exclusions-sync') return renderSync(item);
+    if (item.kind === 'event' && item.event === 'exclusions.sync') return renderSyncSummary(item);
+    if (item.kind === 'event' && item.event === 'cli.update') return renderCliUpdate(item);
+    if (item.kind === 'event' && (item.event === 'exclusions.scheduler' || item.event === 'exclusions.schedule.save')) return renderScheduler(item);
+    return '';
+  }).filter(Boolean);
   el.recentActions.innerHTML = diagnosticEntries.length ? diagnosticEntries.join('') : '<li class="recent-empty">Запусков CLI пока нет</li>';
-  const preview = state.recentActions.filter((item) => item.kind === 'event').slice().reverse().slice(0, 3);
+  const preview = activityEntries.filter((item) => item.kind === 'event').slice(0, 3);
   el.recentPreview.innerHTML = preview.length ? preview.map((item) => { const suffix = item.location ? `: ${locationLabel(item.location)}` : ''; return `<li class="recent-${escapeHtml(item.result || 'success')}"><span class="recent-time">${escapeHtml(new Date(item.timestamp_ms).toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit' }))}</span><span class="recent-text"><strong>${escapeHtml(item.label)}${escapeHtml(suffix)}</strong></span></li>`; }).join('') : '<li class="recent-empty">Действий пока нет</li>';
 }
 const exclusionsPhaseLabels = { queued:'В очереди', starting:'Запуск', downloading:'Загрузка', parsing_source:'Проверка источника', reading_cli:'Чтение CLI', diffing:'Расчёт изменений', adding:'Добавление', removing:'Удаление', retrying_add:'Повтор добавлений', retrying_remove:'Повтор удалений', verifying:'Проверка результата', clearing:'Очистка', mode_complete:'Режим завершён', mode_failed:'Ошибка режима' };
@@ -128,7 +205,7 @@ function renderScheduler(scheduler) {
   el.exclusionsSchedulerDetails.textContent = `Последняя проверка: ${checked} · Расписание: ${scheduler?.schedule || '—'} · Последний запуск: ${scheduler?.last_scheduled_date || '—'} · Следующая попытка: ${formatSchedulerAttempt(scheduler?.next_attempt_at)}`;
 }
 function setExclusionsControls(active) {
-  const blocked = !!active || state.busy;
+  const blocked = !!active || state.busy || state.updateStatus?.result === 'running';
   [el.btnExclusionsSync, el.btnClearExclusions, el.btnSaveGeneralUrl, el.btnSaveSelectiveUrl, el.btnSaveExclusionsSchedule].forEach((control) => { control.disabled = blocked; });
   [el.generalExclusionsUrl, el.selectiveExclusionsUrl, el.exclusionsSchedule].forEach((control) => { control.disabled = blocked; });
   setButtonLabel(el.btnExclusionsSync, active ? (active.state === 'queued' ? 'Запускаем…' : active.type === 'clear' ? 'Очистка…' : 'Обновление…') : 'Обновить сейчас');
@@ -227,11 +304,22 @@ function setBusy(value) {
     button.disabled = value || button.hasAttribute('data-permanent-disabled');
   });
   if (!state.appearanceReady) setAppearanceControlsDisabled(true);
-  if (!value) updateSmartButtons();
+  if (!value) restoreIdleButtonStates();
+}
+function restoreIdleButtonStates() {
+  if (state.busy) return;
+  updateSmartButtons();
+  renderLocationSelection();
+  setAuthRequired(state.authRequired);
+  renderUpdateNotice();
+  el.btnLoginSpeed.disabled = !state.loginData?.speed_up_available;
+  updateActivityLoadMore();
 }
 function updateSmartButtons() {
   if (state.busy) return;
-  el.btnDisconnect.disabled = !(state.currentStatus && state.currentStatus.connected);
+  const updating = state.updateStatus?.result === 'running';
+  el.btnDisconnect.disabled = updating || !(state.currentStatus && state.currentStatus.connected);
+  [el.btnConnectLast, el.btnFastest, el.btnRefreshStatus, el.btnRefreshLocations, el.btnModeGeneral, el.btnModeSelective].forEach((button) => { button.disabled = updating; });
   el.btnModeGeneral.classList.toggle('active-mode', state.currentMode?.value === 'general');
   el.btnModeSelective.classList.toggle('active-mode', state.currentMode?.value === 'selective');
   setExclusionsControls(state.exclusions?.status?.active_job);
@@ -240,6 +328,9 @@ async function api(action, payload = {}, options = {}) {
   const response = await fetch(API_URL, { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ action, ...payload }), keepalive:options.keepalive === true });
   const body = await response.text(); let result;
   try { result = JSON.parse(body); } catch { throw new Error(`API вернул невалидный JSON (HTTP ${response.status})`); }
+  setUpdateNotice(result?.update);
+  if (result?.error?.code === 'NOT_LOGGED_IN') setAuthRequired(true);
+  if (result?.error?.code === 'LOGIN_NOT_ACTIVE') result.error.message = 'Вход уже не ожидает подтверждения.';
   if (!response.ok || !result.ok) { const error = new Error(({ CLI_ERROR:'Ошибка команды VPN', CLI_TIMEOUT:'Время ожидания команды VPN истекло', NOT_LOGGED_IN:'Требуется вход в AdGuard VPN. Нажмите «Войти».', LOGIN_START_FAILED:'Не удалось запустить вход в AdGuard VPN.', OPERATION_IN_PROGRESS:'Другая операция VPN ещё выполняется', INVALID_APPEARANCE:'Некорректные настройки оформления', INVALID_ASSET:'Некорректный файл изображения' }[result.error?.code]) || result.error?.message || `Ошибка запроса (HTTP ${response.status})`); error.code = result.error?.code; throw error; }
   return result.data;
 }
@@ -324,6 +415,7 @@ function renderStatus(status) {
   state.currentStatus = status || null;
   el.statusPanel.dataset.state = status?.connected ? 'connected' : status ? 'disconnected' : 'unknown';
   if (status?.connected) { el.statusBadge.textContent = 'Подключён'; el.statusBadge.className = 'status-badge status-online'; el.locationLabel.textContent = 'Текущая локация:'; el.locationBadge.textContent = locationLabel(status.location); el.locationBadge.className = 'location-badge'; el.locationRow.style.display = ''; }
+  else if (status?.reconnecting) { el.statusBadge.textContent = 'Переподключение'; el.statusBadge.className = 'status-badge status-offline'; el.locationLabel.textContent = 'Локация:'; el.locationBadge.textContent = locationLabel(status.location); el.locationBadge.className = 'location-badge'; el.locationRow.style.display = ''; }
   else { el.statusBadge.textContent = status ? 'Отключён' : '—'; el.statusBadge.className = 'status-badge status-offline'; el.locationLabel.textContent = 'Последняя локация:'; el.locationBadge.textContent = status?.last_location ? `${locationLabel(status.last_location)} (последняя)` : '—'; el.locationBadge.className = 'location-badge location-offline'; el.locationRow.style.display = status?.last_location ? '' : 'none'; }
   updateSmartButtons();
 }
@@ -367,7 +459,7 @@ function renderLocationSelection() {
     row?.classList.toggle('current-row', isStatusLocation(item));
     button.classList.toggle('current-btn', current);
     setButtonLabel(button, current ? 'Текущая' : 'Подкл.');
-    button.disabled = current || state.busy;
+    button.disabled = current || state.busy || state.updateStatus?.result === 'running';
   });
 }
 async function refreshStatusAndMode() {
@@ -377,6 +469,13 @@ async function refreshStatusAndMode() {
   const failed = [statusResult, modeResult].find((result) => result.status === 'rejected');
   if (failed) throw failed.reason;
 }
+async function refreshInitialCore() {
+  const status = await api('vpn.status.get');
+  renderStatus(status);
+  const results = await Promise.allSettled([api('exclusions.mode.get'), refreshLocations(), refreshExclusions()]);
+  const mode = results[0]; if (mode.status === 'fulfilled') renderMode(mode.value);
+  const failed = results.find((result) => result.status === 'rejected'); if (failed) throw failed.reason;
+}
 async function refreshLocations() { const [locations, favorites] = await Promise.all([api('locations.list'), api('favorites.list')]); state.locations = Array.isArray(locations.locations) ? locations.locations : []; state.favorites = new Set(favorites.favorites || []); renderLocations(); }
 async function syncAfterFailedConnect() {
   const [statusResult] = await Promise.allSettled([api('vpn.status.get'), refreshLocations()]);
@@ -385,8 +484,8 @@ async function syncAfterFailedConnect() {
 const localDay = () => new Date().toLocaleDateString('sv-SE');
 async function refreshActivityDays(selected = el.activityDay.value || localDay()) { const data = await api('activity.days'); const days = Array.from(new Set([localDay(), ...(Array.isArray(data.days) ? data.days : [])])).sort().reverse(); el.activityDay.innerHTML = days.map((day) => `<option value="${escapeHtml(day)}">${escapeHtml(day)}</option>`).join(''); el.activityDay.value = days.includes(selected) ? selected : localDay(); return days; }
 function updateActivityLoadMore() { el.btnLoadMoreActivity.classList.toggle('hidden', !state.activityHasMore); el.btnLoadMoreActivity.disabled = false; }
-async function refreshActivity(day = el.activityDay.value) { const data = await api('activity.list', day ? { date: day, offset:0 } : { offset:0 }); state.recentActions = Array.isArray(data.entries) ? data.entries : []; state.activityOffset = Number(data.next_offset) || 0; state.activityHasMore = data.has_more === true; renderRecentActions(); updateActivityLoadMore(); }
-async function loadMoreActivity() { if (!state.activityHasMore) return; el.btnLoadMoreActivity.disabled = true; try { const data = await api('activity.list', { date:el.activityDay.value, offset:state.activityOffset }); const entries = Array.isArray(data.entries) ? data.entries : []; state.recentActions = [...entries, ...state.recentActions]; state.activityOffset = Number(data.next_offset) || state.activityOffset; state.activityHasMore = data.has_more === true; renderRecentActions(); } finally { updateActivityLoadMore(); } }
+async function refreshActivity(day = el.activityDay.value) { const data = await api('activity.list', day ? { date: day, offset:0 } : { offset:0 }); state.recentActions = uniqueActivityEntries(Array.isArray(data.entries) ? data.entries : []); state.activityOffset = Number(data.next_offset) || 0; state.activityHasMore = data.has_more === true; renderRecentActions(); updateActivityLoadMore(); }
+async function loadMoreActivity() { if (!state.activityHasMore) return; el.btnLoadMoreActivity.disabled = true; try { const data = await api('activity.list', { date:el.activityDay.value, offset:state.activityOffset }); const entries = Array.isArray(data.entries) ? data.entries : []; state.recentActions = uniqueActivityEntries([...entries, ...state.recentActions]); state.activityOffset = Number(data.next_offset) || state.activityOffset; state.activityHasMore = data.has_more === true; renderRecentActions(); } finally { updateActivityLoadMore(); } }
 async function execute(loading, success, operation, after, onError) {
   if (state.busy) return; showToast(loading, 'loading', 0); setBusy(true);
   try { const data = await operation(); const successMessage = await after?.(data); await refreshActivityDays(localDay()); await refreshActivity(localDay()); showToast(successMessage || success, 'success'); }
@@ -420,6 +519,31 @@ function closeDiagnostics() { el.diagnosticsModal.classList.add('hidden'); el.bt
 el.btnCloseDiagnostics.addEventListener('click', closeDiagnostics);
 el.diagnosticsModal.querySelector('[data-close-diagnostics]').addEventListener('click', closeDiagnostics);
 document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !el.diagnosticsModal.classList.contains('hidden')) closeDiagnostics(); });
+function closeVersionHistory() { el.versionHistoryModal.classList.add('hidden'); el.btnVersionHistory.focus(); }
+el.btnVersionHistory.addEventListener('click', () => { openVersionHistory(); });
+el.btnCloseVersionHistory.addEventListener('click', closeVersionHistory);
+el.versionHistoryModal.querySelector('[data-close-version-history]').addEventListener('click', closeVersionHistory);
+document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !el.versionHistoryModal.classList.contains('hidden')) closeVersionHistory(); });
+function closeCliUpdate() { el.cliUpdateModal.classList.add('hidden'); el.btnCliUpdate.focus(); }
+el.btnCliUpdate.addEventListener('click', () => {
+  if (!state.updateNotice?.version || state.updateStatus?.result === 'running') return;
+  el.cliUpdateConfirmText.textContent = `Установить AdGuard VPN CLI ${state.updateNotice.version}? Перед обновлением панель сохранит резервную копию CLI, списки и состояние VPN. После установки она проверит результат и при необходимости восстановит подключение.`;
+  el.cliUpdateModal.classList.remove('hidden'); el.btnConfirmCliUpdate.focus();
+});
+el.btnCloseCliUpdate.addEventListener('click', closeCliUpdate);
+el.cliUpdateModal.querySelector('[data-close-cli-update]').addEventListener('click', closeCliUpdate);
+document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !el.cliUpdateModal.classList.contains('hidden')) closeCliUpdate(); });
+el.btnConfirmCliUpdate.addEventListener('click', async () => {
+  if (!state.updateNotice?.version || state.updateStatus?.result === 'running') return;
+  el.btnConfirmCliUpdate.disabled = true;
+  try {
+    await api('cli.update.start');
+    closeCliUpdate();
+    renderUpdateStatus({ result:'running', message:'Обновление CLI запускается…' });
+    await pollCliUpdate();
+  } catch (error) { showToast(error.message, 'error-toast', 5000); }
+  finally { el.btnConfirmCliUpdate.disabled = false; }
+});
 function closeExclusions() { el.exclusionsModal.classList.add('hidden'); stopExclusionsPolling(); el.btnExclusions.focus(); }
 el.btnExclusions.addEventListener('click', async () => { el.exclusionsModal.classList.remove('hidden'); el.btnCloseExclusions.focus(); try { await refreshExclusions(); } catch (error) { showToast(error.message, 'error-toast', 3200); } });
 el.btnCloseExclusions.addEventListener('click', closeExclusions);
@@ -444,32 +568,51 @@ async function startExclusionsTask(action, type) {
 }
 el.btnExclusionsSync.addEventListener('click', () => startExclusionsTask('exclusions.sync.start', 'sync'));
 el.btnClearExclusions.addEventListener('click', () => { if (window.confirm('Будут очищены списки исключений General и Selective в AdGuard VPN CLI. URL и расписание сохранятся.')) startExclusionsTask('exclusions.clear.start', 'clear'); });
-function closeLogin() { window.clearTimeout(state.loginTimer); state.loginTimer = null; el.loginModal.classList.add('hidden'); el.btnLogin.focus(); }
+function formatLoginDuration(milliseconds) { const seconds = Math.max(0, Math.ceil(milliseconds / 1000)); return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`; }
+function loginIsPending(data) { return data?.running || data?.exit_code == null; }
+function renderLoginTiming() {
+  const data = state.loginData; if (!data || !loginIsPending(data)) return;
+  const now = Date.now(), details = [];
+  if (Number.isFinite(data.expires_at_ms)) details.push(`Ссылка действует ещё ${formatLoginDuration(data.expires_at_ms - now)}.`);
+  if (Number.isFinite(data.next_check_at_ms)) details.push(data.next_check_at_ms > now ? `Следующая проверка через ${formatLoginDuration(data.next_check_at_ms - now)}.` : 'Проверяем подтверждение…');
+  el.loginExpires.textContent = details.join(' ');
+}
 function renderLogin(data) {
-  const url = data?.login_url;
-  if (url) { el.loginHint.textContent = 'Откройте ссылку и завершите вход в браузере. Панель сама проверит результат.'; el.loginLink.href = url; el.loginLink.textContent = url; el.loginLink.classList.remove('hidden'); el.loginExpires.textContent = data.expires_seconds ? `Ссылка действует около ${Math.ceil(data.expires_seconds / 60)} мин.` : ''; el.loginProgress.classList.add('hidden'); }
-  else if (data?.running) { el.loginHint.textContent = 'Получаем ссылку для входа…'; el.loginLink.classList.add('hidden'); el.loginExpires.textContent = ''; el.loginProgress.classList.remove('hidden'); }
-  else if (data?.exit_code === 0) { el.loginHint.textContent = 'Вход выполнен. Обновляем данные панели…'; el.loginLink.classList.add('hidden'); el.loginExpires.textContent = ''; el.loginProgress.classList.remove('hidden'); }
-  else { el.loginHint.textContent = 'Не удалось получить ссылку для входа.'; el.loginLink.classList.add('hidden'); el.loginExpires.textContent = ''; el.loginProgress.classList.add('hidden'); }
+  state.loginData = data || null; renderLoginTiming();
+  const pending = loginIsPending(data), url = data?.login_url;
+  el.btnLoginSpeed.classList.toggle('hidden', !data?.speed_up_available); el.btnLoginSpeed.disabled = !data?.speed_up_available;
+  if (url && pending) { el.loginHint.textContent = 'Откройте ссылку и подтвердите вход в браузере. Панель продолжает ждать результат.'; el.loginLink.href = url; el.loginLink.textContent = url; el.loginLink.classList.remove('hidden'); el.loginProgress.classList.remove('hidden'); }
+  else if (pending) { el.loginHint.textContent = 'Получаем ссылку для входа…'; el.loginLink.classList.add('hidden'); el.loginProgress.classList.remove('hidden'); }
+  else if (data?.outcome === 'failed') { el.loginHint.textContent = 'Не удалось выполнить вход. Попробуйте начать его заново.'; el.loginLink.classList.add('hidden'); el.loginProgress.classList.add('hidden'); }
+  else { el.loginLink.classList.add('hidden'); el.loginProgress.classList.add('hidden'); }
 }
+function scheduleLoginPoll(delay = 1200) { window.clearTimeout(state.loginTimer); state.loginTimer = window.setTimeout(pollLogin, delay); }
 async function pollLogin() {
-  try {
-    const data = await api('auth.login.status'); renderLogin(data);
-    if (data.running) { state.loginTimer = window.setTimeout(pollLogin, 1200); return; }
-    if (data.exit_code === 0) await completeLogin();
-  } catch (error) { el.loginHint.textContent = error.message; }
+  try { const data = await api('auth.login.status'); renderLogin(data); if (loginIsPending(data)) { scheduleLoginPoll(); return; } if (data.outcome === 'authenticated' || data.outcome === 'already_authenticated') await completeLogin(data.outcome); }
+  catch (error) { el.loginHint.textContent = error.message; if (loginIsPending(state.loginData)) scheduleLoginPoll(1500); }
 }
-async function completeLogin() {
+async function completeLogin(outcome = 'authenticated') {
+  setAuthRequired(false);
   await Promise.allSettled([refreshStatusAndMode(), refreshLocations()]);
-  await refreshActivityDays();
-  await refreshActivity();
+  await refreshActivityDays().catch(() => {}); await refreshActivity().catch(() => {});
   closeLogin();
-  showToast('Вход в AdGuard VPN выполнен', 'success');
+  showToast(outcome === 'already_authenticated' ? 'Вход в AdGuard VPN уже выполнен' : 'Вход в AdGuard VPN выполнен', 'success');
 }
-el.btnLogin.addEventListener('click', async () => {
+function openLoginModal() {
   el.loginModal.classList.remove('hidden'); el.loginHint.textContent = 'Получаем ссылку для входа…'; el.loginLink.classList.add('hidden'); el.loginExpires.textContent = ''; el.loginProgress.classList.remove('hidden');
-  try { const data = await api('auth.login.start'); renderLogin(data); if (data.running) { window.clearTimeout(state.loginTimer); state.loginTimer = window.setTimeout(pollLogin, 600); } else if (data.exit_code === 0) await completeLogin(); }
+  window.clearInterval(state.loginClockTimer); state.loginClockTimer = window.setInterval(renderLoginTiming, 1000);
+}
+function closeLogin() { window.clearTimeout(state.loginTimer); window.clearInterval(state.loginClockTimer); state.loginTimer = null; state.loginClockTimer = null; state.loginData = null; el.loginModal.classList.add('hidden'); if (!el.btnLogin.disabled) el.btnLogin.focus(); }
+el.btnLogin.addEventListener('click', async () => {
+  if (!state.authRequired) return; openLoginModal();
+  try { const data = await api('auth.login.start'); renderLogin(data); if (loginIsPending(data)) scheduleLoginPoll(500); else if (data.outcome === 'authenticated' || data.outcome === 'already_authenticated') await completeLogin(data.outcome); }
   catch (error) { el.loginHint.textContent = error.message; }
+});
+el.btnLoginSpeed.addEventListener('click', async () => {
+  el.btnLoginSpeed.disabled = true;
+  try { const data = await api('auth.login.speed'); renderLogin(data); if (loginIsPending(data)) scheduleLoginPoll(250); }
+  catch (error) { el.loginHint.textContent = error.message; }
+  finally { if (state.loginData?.speed_up_available) el.btnLoginSpeed.disabled = false; }
 });
 el.btnCloseLogin.addEventListener('click', closeLogin);
 el.loginModal.querySelector('[data-close-login]').addEventListener('click', closeLogin);
@@ -519,13 +662,13 @@ el.btnLoadMoreActivity.addEventListener('click', () => loadMoreActivity().catch(
 el.btnDownloadActivity.addEventListener('click', async () => {
   try {
     const day = el.activityDay.value || localDay();
-    const response = await fetch(API_URL, { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ action:'activity.download', date:day }) });
+    const response = await fetch(API_URL, { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ action:'journal.download', date:day }) });
     if (!response.ok) throw new Error(`Не удалось скачать журнал (HTTP ${response.status})`);
-    const url = URL.createObjectURL(await response.blob()); const link = document.createElement('a'); link.href = url; link.download = `adguard-vpn-activity-${day}.jsonl`; link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    const url = URL.createObjectURL(await response.blob()); const link = document.createElement('a'); link.href = url; link.download = `adguard-vpn-full-${day}.jsonl`; link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 60000);
   } catch (error) { showToast(error.message, 'error-toast', 3200); }
 });
 el.btnClearActivity.addEventListener('click', () => {
-  if (!window.confirm('Удалить все записи журнала? Это действие нельзя отменить.')) return;
+  if (!window.confirm('Удалить историю на странице? Подробный файловый журнал CLI сохранится. Это действие нельзя отменить.')) return;
   execute('Очистка журнала...', 'Журнал очищен', () => api('activity.clear'), async () => { state.recentActions = []; state.activityOffset = 0; state.activityHasMore = false; renderRecentActions(); updateActivityLoadMore(); });
 });
 el.locationsBody.addEventListener('click', (event) => {
@@ -534,7 +677,7 @@ el.locationsBody.addEventListener('click', (event) => {
   if (location) { const city = locationLabel(location.dataset.location.split('|').pop()); execute(`Подключение к ${city}...`, `Подключено к ${city}`, () => api('vpn.connect.location', { location_key:location.dataset.location }), async (data) => { renderStatus(data.status); if (Array.isArray(data.locations)) { state.locations = data.locations; renderLocations(); } else renderLocationSelection(); }, syncAfterFailedConnect); }
 });
 
-renderRecentActions(); updateClearFilterButton(); applyTheme(document.documentElement.dataset.theme); setAppearanceControlsDisabled(true);
+renderRecentActions(); updateClearFilterButton(); applyTheme(document.documentElement.dataset.theme); setAppearanceControlsDisabled(true); setAuthRequired(false);
 let renderedDay = localDay();
 async function syncJournalDate() { const today = localDay(); if (today === renderedDay) return; renderedDay = today; await refreshActivityDays(today); await refreshActivity(today); }
 function scheduleMidnightSync() { const now = new Date(); const next = new Date(now); next.setHours(24, 0, 1, 0); window.setTimeout(async () => { await syncJournalDate().catch(() => {}); scheduleMidnightSync(); }, next - now); }
@@ -542,10 +685,11 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) sync
 (async () => {
   try { const appearance = await api('appearance.get'); applyAppearance(appearance.settings); state.appearanceReady = true; setAppearanceControlsDisabled(false); }
   catch (error) { showToast(error.message, 'error-toast', 3200); }
-  const core = await Promise.allSettled([refreshStatusAndMode(), refreshLocations(), refreshExclusions()]);
+  const core = await Promise.allSettled([refreshInitialCore()]);
   const failedCore = core.find((result) => result.status === 'rejected');
   try { await refreshActivityDays(); await refreshActivity(); }
   catch (error) { showToast(error.message, 'error-toast', 3200); }
   scheduleMidnightSync();
+  await pollCliUpdate();
   if (failedCore) showToast(failedCore.reason.message, 'error-toast', 4200);
 })();
