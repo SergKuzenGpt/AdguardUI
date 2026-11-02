@@ -79,7 +79,9 @@ function Get-RouterEntwareShell {
     )) {
       $probeOutput = @($probeScript | & $SshCommand -T -p $SshPort "${RouterUser}@${RouterHost}" $candidate.Command 2>&1)
       $probeExitCode = $LASTEXITCODE
-      if ($probeExitCode -eq 0 -and @($probeOutput | Where-Object { $_.ToString().Trim() -eq $marker }).Count -gt 0) {
+      # Keenetic CLI may prefix stdout with an ANSI erase-line sequence (ESC[K).
+      $cleanOutput = @($probeOutput | ForEach-Object { $_.ToString() -replace '\x1B\[[0-?]*[ -/]*[@-~]', '' })
+      if ($probeExitCode -eq 0 -and @($cleanOutput | Where-Object { $_.Trim() -eq $marker }).Count -gt 0) {
         return $candidate
       }
     }

@@ -1,5 +1,5 @@
 const API_URL = '/cgi-bin/vpn.cgi';
-const PANEL_VERSION = '2.6.2';
+const PANEL_VERSION = '2.7.1';
 const q = (id) => document.getElementById(id);
 
 const countryTranslations = { Ukraine:'Украина', Lithuania:'Литва', Moldova:'Молдова', Estonia:'Эстония', Poland:'Польша', Sweden:'Швеция', Romania:'Румыния', Czechia:'Чехия', Denmark:'Дания', Austria:'Австрия', Latvia:'Латвия', Russia:'Россия', Slovakia:'Словакия', Bulgaria:'Болгария', Croatia:'Хорватия', Germany:'Германия', Belgium:'Бельгия', Italy:'Италия', Switzerland:'Швейцария', 'United Kingdom':'Великобритания', France:'Франция', Netherlands:'Нидерланды', Finland:'Финляндия', Kazakhstan:'Казахстан', Spain:'Испания', Norway:'Норвегия', Luxembourg:'Люксембург', Ireland:'Ирландия', Serbia:'Сербия', Egypt:'Египет', Hungary:'Венгрия', Greece:'Греция', Turkey:'Турция', Portugal:'Португалия', Iceland:'Исландия', Cyprus:'Кипр', Israel:'Израиль', 'United States':'США', Canada:'Канада', Nepal:'Непал', Nigeria:'Нигерия', UAE:'ОАЭ', Mexico:'Мексика', China:'Китай', 'South Korea':'Южная Корея', Colombia:'Колумбия', Thailand:'Таиланд', Taiwan:'Тайвань', Singapore:'Сингапур', Vietnam:'Вьетнам', Cambodia:'Камбоджа', 'South Africa':'ЮАР', Philippines:'Филиппины', India:'Индия', Chile:'Чили', Brazil:'Бразилия', Indonesia:'Индонезия', Argentina:'Аргентина', Japan:'Япония', 'Hong Kong':'Гонконг', 'New Zealand':'Новая Зеландия', Peru:'Перу', Australia:'Австралия' };
@@ -180,6 +180,7 @@ function renderRecentActions() {
     if (item.kind === 'event' && item.event === 'exclusions.sync') return renderSyncSummary(item);
     if (item.kind === 'event' && item.event === 'cli.update') return renderCliUpdate(item);
     if (item.kind === 'event' && (item.event === 'exclusions.scheduler' || item.event === 'exclusions.schedule.save')) return renderScheduler(item);
+    if (item.kind === 'event' && item.event?.startsWith('vpn.recovery.')) return `<li class="recent-${escapeHtml(item.result === 'error' ? 'error' : 'success')}"><span class="recent-time">${escapeHtml(new Date(item.timestamp_ms).toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit' }))}</span><span class="recent-text"><strong>${escapeHtml(item.label || 'Восстановление VPN')}</strong></span></li>`;
     return '';
   }).filter(Boolean);
   el.recentActions.innerHTML = diagnosticEntries.length ? diagnosticEntries.join('') : '<li class="recent-empty">Запусков CLI пока нет</li>';

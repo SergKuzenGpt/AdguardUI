@@ -18,7 +18,11 @@ function MockRouterSsh {
       ($script:probeMode -eq 'native' -and $Command -eq 'exe sh')
     if ($accepted -and $probeInput.Contains('__ADGUARD_VPN_PANEL_ENTWARE_SHELL__')) {
       $global:LASTEXITCODE = 0
-      '__ADGUARD_VPN_PANEL_ENTWARE_SHELL__'
+      if ($script:probeMode -eq 'native') {
+        "$([char]27)[K__ADGUARD_VPN_PANEL_ENTWARE_SHELL__"
+      } else {
+        '__ADGUARD_VPN_PANEL_ENTWARE_SHELL__'
+      }
     } else {
       $global:LASTEXITCODE = 127
     }

@@ -26,6 +26,7 @@ chmod 755 "$TEST_ROOT/bin/adguardvpn-cli"
 export PANEL_V2_STATE_DIR="$TEST_ROOT/state"
 export PANEL_V2_URL_HELPER="$URL_HELPER"
 export PANEL_V2_CLI_OUTPUT_HELPER="$SCRIPT_DIR/../panel/backend/cli-output.sh"
+export PANEL_V2_RECOVERY_COMMON="$SCRIPT_DIR/../panel/backend/vpn-recovery-common.sh"
 export ADGUARD_VPN_CLI="$TEST_ROOT/bin/adguardvpn-cli"
 
 request() {

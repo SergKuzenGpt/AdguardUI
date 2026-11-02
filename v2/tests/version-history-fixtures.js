@@ -17,7 +17,7 @@ const deploy = read('2-deploy-panel-v2.ps1');
 const escapedVersion = version.replaceAll('.', '\\.');
 
 assert.match(version, /^\d+\.\d+\.\d+$/, 'VERSION must use SemVer');
-assert.equal(version, '2.6.2');
+assert.equal(version, '2.7.1');
 assert.match(app, new RegExp("const PANEL_VERSION = '" + escapedVersion + "';"));
 assert.match(html, new RegExp('<title>AdGuard VPN Panel v' + escapedVersion + '</title>'));
 assert.match(html, new RegExp('<h1>AdGuard VPN Panel v' + escapedVersion + '</h1>'));
@@ -27,7 +27,7 @@ assert.match(changelog, new RegExp('^## ' + escapedVersion + ' —', 'm'));
 assert.equal(history.current_version, version);
 assert.equal(history.releases.filter((entry) => entry.version === version).length, 1);
 assert.ok(history.prehistory.some((entry) => entry.title.startsWith('v1')), 'v1 prehistory is required');
-assert.deepEqual(history.releases.map((entry) => entry.version), ['2.6.2', '2.6.1', '2.6.0', '2.5.0', '2.4.2', '2.4.1', '2.4.0', '2.3.2', '2.3.0', '2.1.5', '2.1.3', '2.0.0']);
+assert.deepEqual(history.releases.map((entry) => entry.version), ['2.7.1', '2.7.0', '2.6.2', '2.6.1', '2.6.0', '2.5.0', '2.4.2', '2.4.1', '2.4.0', '2.3.2', '2.3.0', '2.1.5', '2.1.3', '2.0.0']);
 assert.match(deploy, /web\/version-history\.json/);
 assert.match(deploy, /cp "\$STAGE\/web\/version-history\.json" "\$WEB_DIR\/version-history\.json"/);
 assert.match(deploy, /Join-Path \$root 'diagnostics\/exclusions-sync-verify-readonly\.sh'/);

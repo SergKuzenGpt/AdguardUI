@@ -32,7 +32,8 @@ LOGIN_NEXT_CHECK_FILE="$STATE_DIR/login.next-check"
 WEB_DIR=/opt/share/www/vpn-panel
 ASSETS_DIR="$WEB_DIR/assets"
 ACTIVITY_LOCK_DIR=/tmp/adguard-vpn-panel-v2.activity.lock
-LOCK_DIR=/tmp/adguard-vpn-panel-v2.lock
+LOCK_DIR="${PANEL_V2_LOCK_DIR:-/tmp/adguard-vpn-panel-v2.lock}"
+RECOVERY_COMMON="${PANEL_V2_RECOVERY_COMMON:-/opt/share/www/cgi-bin/vpn-recovery-common.sh}"
 MAX_BODY_BYTES=3145728
 MAX_CAPTURE_BYTES=8192
 ACTIVITY_PAGE_SIZE=10
@@ -52,6 +53,8 @@ DEFAULT_SELECTIVE_URL='https://gist.githubusercontent.com/SergKuzenGpt/0c1e0d1c7
 . "$EXCLUSIONS_URL_HELPER"
 [ -r "$CLI_OUTPUT_HELPER" ] || { printf 'Status: 500 Internal Server Error\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nRequired CLI output helper is unavailable.\n'; exit 2; }
 . "$CLI_OUTPUT_HELPER"
+[ -r "$RECOVERY_COMMON" ] || { printf 'Status: 500 Internal Server Error\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nRequired recovery helper is unavailable.\n'; exit 2; }
+. "$RECOVERY_COMMON"
 
 RUN_OUT=''
 RUN_ERR=''
@@ -470,6 +473,22 @@ acquire_lock() {
 release_lock() {
   [ "$LOCK_HELD" = true ] && rmdir "$LOCK_DIR" 2>/dev/null || true
   LOCK_HELD=false
+}
+
+acquire_manual_vpn_lock() {
+  if vpn_recovery_cancel; then
+    record_user_event 'vpn.recovery.cancelled' 'Восстановление отменено пользователем' info
+  fi
+  [ ! -d "$UPDATE_LOCK_DIR" ] || error_json "$ACTION" OPERATION_IN_PROGRESS 'CLI update is running' 'Wait for the CLI update to finish.' null 0 false
+  wait_seconds=0
+  while ! mkdir "$LOCK_DIR" 2>/dev/null; do
+    [ "$wait_seconds" -lt 85 ] || error_json "$ACTION" OPERATION_IN_PROGRESS 'Another VPN operation is still running' 'Retry the manual action.' null 0 false
+    sleep 1
+    wait_seconds=$((wait_seconds + 1))
+    [ ! -d "$UPDATE_LOCK_DIR" ] || error_json "$ACTION" OPERATION_IN_PROGRESS 'CLI update is running' 'Wait for the CLI update to finish.' null 0 false
+  done
+  LOCK_HELD=true
+  [ ! -d "$UPDATE_LOCK_DIR" ] || error_json "$ACTION" OPERATION_IN_PROGRESS 'CLI update is running' 'Wait for the CLI update to finish.' null 0 false
 }
 
 new_data_file() {
@@ -1006,20 +1025,28 @@ case "$ACTION" in
     ok_json "$ACTION" "$(jq -cn --arg value "$mode" --arg outcome "$outcome" '{value:$value,outcome:$outcome}')"
     ;;
   vpn.connect.last|vpn.connect.fastest|vpn.disconnect)
-    acquire_lock
+    acquire_manual_vpn_lock
+    case "$ACTION" in
+      vpn.disconnect) vpn_intent_write disabled || error_json "$ACTION" STORAGE_ERROR 'Could not save VPN intent' 'The panel storage is unavailable.' null 0 false ;;
+      *) vpn_intent_write suspended || error_json "$ACTION" STORAGE_ERROR 'Could not save VPN intent' 'The panel storage is unavailable.' null 0 false ;;
+    esac
     case "$ACTION" in
       vpn.connect.last) run_cli connect ;;
       vpn.connect.fastest) run_cli connect --fastest ;;
       vpn.disconnect) run_cli disconnect ;;
     esac
-    release_lock
-    [ "$RUN_RC" -eq 0 ] && [ "$RUN_NOT_LOGGED_IN" = false ] || run_error "$ACTION"
+    if [ "$RUN_RC" -ne 0 ] || [ "$RUN_NOT_LOGGED_IN" = true ]; then
+      release_lock
+      run_error "$ACTION"
+    fi
     new_data_file
     case "$ACTION" in
       vpn.disconnect) status_data ;;
-      *) connect_data || error_json "$ACTION" CLI_OUTPUT_UNRECOGNIZED 'VPN connect format is not recognized' "$(cat "$RUN_OUT" | strip_ansi)" "$RUN_RC" "$RUN_DURATION_MS" "$RUN_TRUNCATED" ;;
+      *) connect_data || error_json "$ACTION" CLI_OUTPUT_UNRECOGNIZED 'VPN connect format is not recognized' "$(cat "$RUN_OUT" | strip_ansi)" "$RUN_RC" "$RUN_DURATION_MS" "$RUN_TRUNCATED"
+         vpn_intent_write active || error_json "$ACTION" STORAGE_ERROR 'Could not save VPN intent' 'The panel storage is unavailable.' null 0 false ;;
     esac
     case "$ACTION" in vpn.connect.last|vpn.connect.fastest) save_current_location;; esac
+    release_lock
     case "$ACTION" in
       vpn.disconnect) record_user_event 'vpn.disconnect' 'VPN отключён' success ;;
       *) location="$(jq -r '.location // "VPN"' "$DATA_FILE")"; record_user_event 'vpn.connect' 'Подключено' success "$location" ;;
@@ -1047,10 +1074,13 @@ case "$ACTION" in
     target="$(printf '%s' "$selected" | jq -r '.[0].connect_target')"
     same_target_count="$(printf '%s' "$location_list" | jq --arg target "$target" '[.[] | select(.connect_target == $target)] | length')"
     [ "$same_target_count" -eq 1 ] || error_json "$ACTION" LOCATION_AMBIGUOUS 'Location cannot be selected safely' 'The CLI target is not unique. Choose another location.' null 0 false
-    acquire_lock
+    acquire_manual_vpn_lock
+    vpn_intent_write suspended || error_json "$ACTION" STORAGE_ERROR 'Could not save VPN intent' 'The panel storage is unavailable.' null 0 false
     run_cli connect --location "$target"
-    release_lock
-    [ "$RUN_RC" -eq 0 ] && [ "$RUN_NOT_LOGGED_IN" = false ] || run_error "$ACTION"
+    if [ "$RUN_RC" -ne 0 ] || [ "$RUN_NOT_LOGGED_IN" = true ]; then
+      release_lock
+      run_error "$ACTION"
+    fi
     new_data_file
     if ! connect_data; then
       new_data_file
@@ -1060,7 +1090,9 @@ case "$ACTION" in
       jq -cn --arg location "$target" '{connected:true,location:$location,last_location:$location,transport_mode:null,interface:null,warnings:[]}' > "$DATA_FILE"
     fi
     save_current_location
+    vpn_intent_write active || error_json "$ACTION" STORAGE_ERROR 'Could not save VPN intent' 'The panel storage is unavailable.' null 0 false
     location="$(jq -r '.location // "VPN"' "$DATA_FILE")"
+    release_lock
     record_user_event 'vpn.connect' 'Подключено' success "$location"
     if [ "$locations_refreshed" = true ]; then
       ok_json "$ACTION" "$(jq -cn --argjson status "$(cat "$DATA_FILE")" --argjson locations "$location_data" '{status:$status,locations:$locations.locations,locations_refreshed:true}')"

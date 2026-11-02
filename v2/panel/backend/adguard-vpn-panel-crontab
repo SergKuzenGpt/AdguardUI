@@ -4,9 +4,11 @@
 BLOCK_BEGIN='# BEGIN adguard-vpn-panel-v2-exclusions'
 BLOCK_END='# END adguard-vpn-panel-v2-exclusions'
 MARKER='# adguard-vpn-panel-v2-exclusions'
+RECOVERY_MARKER='# adguard-vpn-panel-v2-recovery'
 PANEL_SHELL='SHELL=/opt/bin/sh'
 RESTORE_SHELL='SHELL=/bin/sh'
 PANEL_JOB='* * * * * /opt/share/www/cgi-bin/exclusions-sync.sh scheduled >/dev/null 2>&1 # adguard-vpn-panel-v2-exclusions'
+RECOVERY_JOB='* * * * * /opt/share/www/cgi-bin/vpn-recovery.sh scheduled >/dev/null 2>&1 # adguard-vpn-panel-v2-recovery'
 
 strip_managed_block() {
   strip_input="$1"
@@ -15,18 +17,21 @@ strip_managed_block() {
     -v begin="$BLOCK_BEGIN" \
     -v end="$BLOCK_END" \
     -v marker="$MARKER" \
+    -v recovery_marker="$RECOVERY_MARKER" \
     -v panel_shell="$PANEL_SHELL" \
     -v restore_shell="$RESTORE_SHELL" \
-    -v panel_job="$PANEL_JOB" '
+    -v panel_job="$PANEL_JOB" \
+    -v recovery_job="$RECOVERY_JOB" '
       $0 == begin {
         if (inside || seen) exit 20
         inside=1
         seen=1
         block_line=0
+        new_block=0
         next
       }
       $0 == end {
-        if (!inside || block_line != 3) exit 21
+        if (!inside || !((block_line == 3 && !new_block) || (block_line == 4 && new_block))) exit 21
         inside=0
         next
       }
@@ -34,10 +39,12 @@ strip_managed_block() {
         block_line++
         if (block_line == 1 && $0 == panel_shell) next
         if (block_line == 2 && $0 == panel_job) next
+        if (block_line == 3 && $0 == recovery_job) { new_block=1; next }
         if (block_line == 3 && $0 == restore_shell) next
+        if (block_line == 4 && new_block && $0 == restore_shell) next
         exit 22
       }
-      index($0, marker) { next }
+      index($0, marker) || index($0, recovery_marker) { next }
       { print }
       END { if (inside) exit 23 }
     ' "$strip_input" > "$strip_output"
@@ -56,6 +63,7 @@ build_crontab() {
     printf '%s\n' "$BLOCK_BEGIN"
     printf '%s\n' "$PANEL_SHELL"
     printf '%s\n' "$PANEL_JOB"
+    printf '%s\n' "$RECOVERY_JOB"
     printf '%s\n' "$RESTORE_SHELL"
     printf '%s\n' "$BLOCK_END"
     cat "$remainder"
@@ -69,11 +77,13 @@ verify_crontab() {
   [ "$(sed -n '1p' "$verify_input")" = "$BLOCK_BEGIN" ] || return 1
   [ "$(sed -n '2p' "$verify_input")" = "$PANEL_SHELL" ] || return 1
   [ "$(sed -n '3p' "$verify_input")" = "$PANEL_JOB" ] || return 1
-  [ "$(sed -n '4p' "$verify_input")" = "$RESTORE_SHELL" ] || return 1
-  [ "$(sed -n '5p' "$verify_input")" = "$BLOCK_END" ] || return 1
+  [ "$(sed -n '4p' "$verify_input")" = "$RECOVERY_JOB" ] || return 1
+  [ "$(sed -n '5p' "$verify_input")" = "$RESTORE_SHELL" ] || return 1
+  [ "$(sed -n '6p' "$verify_input")" = "$BLOCK_END" ] || return 1
   [ "$(grep -Fxc "$BLOCK_BEGIN" "$verify_input")" -eq 1 ] || return 1
   [ "$(grep -Fxc "$BLOCK_END" "$verify_input")" -eq 1 ] || return 1
   [ "$(grep -Fc "$MARKER" "$verify_input")" -eq 1 ] || return 1
+  [ "$(grep -Fc "$RECOVERY_MARKER" "$verify_input")" -eq 1 ] || return 1
 }
 
 case "${1:-}" in
