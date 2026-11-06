@@ -17,6 +17,9 @@ FAVORITES_FILE="$STATE_DIR/favorites.json"
 SETTINGS_FILE="$STATE_DIR/settings.json"
 LAST_LOCATION_FILE="$STATE_DIR/last-location.json"
 LOCATIONS_CACHE_FILE="$STATE_DIR/locations-cache.json"
+STATUS_CACHE_FILE="$STATE_DIR/status-cache.json"
+MODE_CACHE_FILE="$STATE_DIR/mode-cache.json"
+STATUS_CHECKED_FILE="${PANEL_V2_STATUS_CHECKED_FILE:-/tmp/adguard-vpn-panel-v2-status-checked}"
 UPDATE_NOTICE_FILE="$STATE_DIR/cli-update-notice.json"
 UPDATE_STATUS_FILE="$STATE_DIR/cli-update-status.json"
 UPDATE_LOCK_DIR="$STATE_DIR/cli-update.lock"
@@ -34,6 +37,7 @@ ASSETS_DIR="$WEB_DIR/assets"
 ACTIVITY_LOCK_DIR=/tmp/adguard-vpn-panel-v2.activity.lock
 LOCK_DIR="${PANEL_V2_LOCK_DIR:-/tmp/adguard-vpn-panel-v2.lock}"
 RECOVERY_COMMON="${PANEL_V2_RECOVERY_COMMON:-/opt/share/www/cgi-bin/vpn-recovery-common.sh}"
+SNAPSHOT_REFRESH_COMMON="${PANEL_V2_SNAPSHOT_COMMON:-/opt/share/www/cgi-bin/snapshot-refresh-common.sh}"
 MAX_BODY_BYTES=3145728
 MAX_CAPTURE_BYTES=8192
 ACTIVITY_PAGE_SIZE=10
@@ -55,6 +59,8 @@ DEFAULT_SELECTIVE_URL='https://gist.githubusercontent.com/SergKuzenGpt/0c1e0d1c7
 . "$CLI_OUTPUT_HELPER"
 [ -r "$RECOVERY_COMMON" ] || { printf 'Status: 500 Internal Server Error\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nRequired recovery helper is unavailable.\n'; exit 2; }
 . "$RECOVERY_COMMON"
+[ -r "$SNAPSHOT_REFRESH_COMMON" ] || { printf 'Status: 500 Internal Server Error\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nRequired snapshot scheduler helper is unavailable.\n'; exit 2; }
+. "$SNAPSHOT_REFRESH_COMMON"
 
 RUN_OUT=''
 RUN_ERR=''
@@ -405,6 +411,17 @@ activity_days_data() {
   jq -cn --argjson days "$days" '{days:$days}' > "$DATA_FILE"
 }
 
+activity_recent_data() {
+  file="$(activity_file_for_day "$(date +%F)")"
+  if [ -f "$file" ]; then
+    [ -r "$file" ] || return 1
+    jq -Rrc 'fromjson? | select(type == "object" and .kind == "event")' "$file" 2>/dev/null |
+      tail -n 3 | jq -sc '{entries:.}' > "$DATA_FILE"
+  else
+    printf '%s\n' '{"entries":[]}' > "$DATA_FILE"
+  fi
+}
+
 clear_activity() {
   for file in "$STATE_DIR"/activity-????-??-??.jsonl; do
     [ -f "$file" ] || continue
@@ -490,6 +507,18 @@ acquire_manual_vpn_lock() {
   LOCK_HELD=true
   [ ! -d "$UPDATE_LOCK_DIR" ] || error_json "$ACTION" OPERATION_IN_PROGRESS 'CLI update is running' 'Wait for the CLI update to finish.' null 0 false
 }
+acquire_user_lock() {
+  [ ! -d "$UPDATE_LOCK_DIR" ] || error_json "$ACTION" OPERATION_IN_PROGRESS 'CLI update is running' 'Wait for the CLI update to finish.' null 0 false
+  wait_seconds=0
+  while ! mkdir "$LOCK_DIR" 2>/dev/null; do
+    [ "$wait_seconds" -lt 85 ] || error_json "$ACTION" OPERATION_IN_PROGRESS 'Another VPN operation is still running' 'Retry the manual action.' null 0 false
+    sleep 1
+    wait_seconds=$((wait_seconds + 1))
+    [ ! -d "$UPDATE_LOCK_DIR" ] || error_json "$ACTION" OPERATION_IN_PROGRESS 'CLI update is running' 'Wait for the CLI update to finish.' null 0 false
+  done
+  LOCK_HELD=true
+  [ ! -d "$UPDATE_LOCK_DIR" ] || error_json "$ACTION" OPERATION_IN_PROGRESS 'CLI update is running' 'Wait for the CLI update to finish.' null 0 false
+}
 
 new_data_file() {
   rm -f "$DATA_FILE"
@@ -504,6 +533,7 @@ status_data() {
   if printf '%s\n' "$cleaned" | grep -q '^VPN is disconnected'; then
     printf '%s\n' "$cleaned" | awk '/^Warning:/ {print}' | jq -Rsc 'split("\n") | map(select(length > 0))' | \
       jq -c --argjson last_location "$(last_location_data)" '{connected:false,location:null,last_location:$last_location.location,transport_mode:null,interface:null,warnings:.}' > "$DATA_FILE"
+    cache_status_current
     return 0
   fi
 
@@ -512,6 +542,7 @@ status_data() {
     [ -n "$location" ] || error_json "$ACTION" CLI_OUTPUT_UNRECOGNIZED 'VPN status format is not recognized' "$cleaned" "$RUN_RC" "$RUN_DURATION_MS" "$RUN_TRUNCATED"
     warnings="$(printf '%s\n' "$cleaned" | awk '/^Warning:/ {print}' | jq -Rsc 'split("\n") | map(select(length > 0))')"
     jq -cn --arg location "$location" --argjson warnings "$warnings" '{connected:false,reconnecting:true,location:$location,last_location:$location,transport_mode:null,interface:null,warnings:$warnings}' > "$DATA_FILE"
+    cache_status_current
     return 0
   fi
 
@@ -536,6 +567,7 @@ status_data() {
   warnings="$(printf '%s\n' "$cleaned" | awk '/^Warning:/ {print}' | jq -Rsc 'split("\n") | map(select(length > 0))')"
   jq -cn --arg location "$location" --arg transport_mode "$transport_mode" --arg interface "$interface" --argjson warnings "$warnings" \
     '{connected:true,location:$location,last_location:$location,transport_mode:$transport_mode,interface:$interface,warnings:$warnings}' > "$DATA_FILE"
+  cache_status_current
 }
 
 connect_data() {
@@ -544,6 +576,7 @@ connect_data() {
   [ -n "$location" ] || return 1
   jq -cn --arg location "$location" \
     '{connected:true,location:$location,last_location:$location,transport_mode:null,interface:null,warnings:[]}' > "$DATA_FILE"
+  cache_status_current
 }
 
 locations_data() {
@@ -584,7 +617,7 @@ locations_data() {
   count="$(printf '%s' "$locations" | jq 'length')"
   [ "$count" -gt 0 ] || error_json "$ACTION" CLI_OUTPUT_UNRECOGNIZED 'Locations format is not recognized' "$cleaned" "$RUN_RC" "$RUN_DURATION_MS" "$RUN_TRUNCATED"
   jq -cn --argjson locations "$locations" '{locations:$locations}' > "$DATA_FILE"
-  save_locations_cache "$(cat "$DATA_FILE")" || error_json "$ACTION" STORAGE_ERROR 'Could not cache locations' 'The panel storage is unavailable.' null 0 false
+  save_locations_cache "$(jq -c --argjson checked_at "$(date +%s)" '. + {checked_at:$checked_at}' "$DATA_FILE")" || error_json "$ACTION" STORAGE_ERROR 'Could not cache locations' 'The panel storage is unavailable.' null 0 false
 }
 
 mode_data() {
@@ -592,7 +625,7 @@ mode_data() {
   [ "$RUN_RC" -eq 0 ] && [ "$RUN_NOT_LOGGED_IN" = false ] || run_error "$ACTION"
   mode="$(cat "$RUN_OUT" | strip_ansi | sed -n 's/^Current exclusion mode is \(.*\)$/\1/p' | tr 'A-Z' 'a-z' | sed -n '1p')"
   case "$mode" in
-    general|selective) jq -cn --arg value "$mode" '{value:$value}' > "$DATA_FILE" ;;
+    general|selective) jq -cn --arg value "$mode" '{value:$value}' > "$DATA_FILE"; cache_mode_current ;;
     *) error_json "$ACTION" CLI_OUTPUT_UNRECOGNIZED 'Exclusion mode format is not recognized' "$(cat "$RUN_OUT")" "$RUN_RC" "$RUN_DURATION_MS" "$RUN_TRUNCATED" ;;
   esac
 }
@@ -629,6 +662,69 @@ save_json_file() {
   target="$1" content="$2"; mkdir -p "$STATE_DIR" || return 1
   temp="$(mktemp "$STATE_DIR/state.XXXXXX")" || return 1
   printf '%s' "$content" > "$temp" && chmod 600 "$temp" && mv "$temp" "$target" || { rm -f "$temp"; return 1; }
+}
+
+status_cache_data() {
+  [ -f "$STATUS_CACHE_FILE" ] || return 1
+  jq -ce 'select(type == "object" and (.connected | type == "boolean"))' "$STATUS_CACHE_FILE" 2>/dev/null
+}
+mode_cache_data() {
+  [ -f "$MODE_CACHE_FILE" ] || return 1
+  jq -ce 'select(type == "object" and (.value == "general" or .value == "selective"))' "$MODE_CACHE_FILE" 2>/dev/null
+}
+cache_status_current() {
+  current="$(cat "$DATA_FILE")"
+  if [ ! -f "$STATUS_CACHE_FILE" ] || [ "$(cat "$STATUS_CACHE_FILE")" != "$current" ]; then
+    save_json_file "$STATUS_CACHE_FILE" "$current" || true
+  fi
+  printf '%s\n' "$(date +%s)" > "$STATUS_CHECKED_FILE" 2>/dev/null || true
+}
+cache_mode_current() {
+  updated="$(jq -c --argjson checked_at "$(date +%s)" '. + {checked_at:$checked_at}' "$DATA_FILE")"
+  if [ ! -f "$MODE_CACHE_FILE" ] || [ "$(cat "$MODE_CACHE_FILE")" != "$updated" ]; then
+    save_json_file "$MODE_CACHE_FILE" "$updated" || true
+  fi
+}
+snapshot_data() {
+  status="$(status_cache_data 2>/dev/null || printf null)"
+  mode="$(mode_cache_data 2>/dev/null || printf null)"
+  locations="$(locations_cache_data 2>/dev/null || printf null)"
+  jq -cn --argjson status "$status" --argjson mode "$mode" --argjson locations "$locations" --argjson now "$(date +%s)" \
+    --argjson favorites "$(favorites_data)" --argjson appearance "$(settings_data)" \
+    '{status:$status,mode:$mode,locations:$locations,favorites:$favorites,appearance:$appearance,now:$now}'
+}
+background_read_data() {
+  kind="$1"
+  [ ! -d "$UPDATE_LOCK_DIR" ] && mkdir "$LOCK_DIR" 2>/dev/null || error_json "$ACTION" OPERATION_IN_PROGRESS 'Another VPN operation is already running' "$(date +%s)" null 0 false
+  LOCK_HELD=true
+  [ ! -d "$UPDATE_LOCK_DIR" ] || error_json "$ACTION" OPERATION_IN_PROGRESS 'CLI update is running' 'Retry after the update.' null 0 false
+  case "$kind" in
+    status)
+      coalesce_since="$(printf '%s' "$REQUEST_BODY" | jq -r '.coalesce_since // 0')"
+      case "$coalesce_since" in ''|*[!0-9]*) coalesce_since=0 ;; esac
+      checked="$(cat "$STATUS_CHECKED_FILE" 2>/dev/null || printf 0)"
+      case "$checked" in ''|*[!0-9]*) checked=0 ;; esac
+      cached="$(status_cache_data 2>/dev/null || true)"
+      if [ -n "$cached" ] && [ "$coalesce_since" -gt 0 ] && [ "$checked" -ge "$coalesce_since" ]; then printf '%s' "$cached" > "$DATA_FILE"; else status_data; fi
+      ;;
+    locations)
+      coalesce_since="$(printf '%s' "$REQUEST_BODY" | jq -r '.coalesce_since // 0')"
+      case "$coalesce_since" in ''|*[!0-9]*) coalesce_since=0 ;; esac
+      cached="$(locations_cache_data 2>/dev/null || true)"
+      checked="$(printf '%s' "$cached" | jq -r '.checked_at // 0' 2>/dev/null)"
+      case "$checked" in ''|*[!0-9]*) checked=0 ;; esac
+      if [ -n "$cached" ] && [ "$coalesce_since" -gt 0 ] && [ "$checked" -gt "$coalesce_since" ]; then printf '%s' "$cached" > "$DATA_FILE"; else locations_data; fi
+      ;;
+    mode)
+      coalesce_since="$(printf '%s' "$REQUEST_BODY" | jq -r '.coalesce_since // 0')"
+      case "$coalesce_since" in ''|*[!0-9]*) coalesce_since=0 ;; esac
+      cached="$(mode_cache_data 2>/dev/null || true)"
+      checked="$(printf '%s' "$cached" | jq -r '.checked_at // 0' 2>/dev/null)"
+      case "$checked" in ''|*[!0-9]*) checked=0 ;; esac
+      if [ -n "$cached" ] && [ "$coalesce_since" -gt 0 ] && [ "$checked" -gt "$coalesce_since" ]; then printf '%s' "$cached" > "$DATA_FILE"; else mode_data; fi
+      ;;
+  esac
+  release_lock
 }
 
 last_location_data() { [ -f "$LAST_LOCATION_FILE" ] && jq -ce 'if type == "object" and ((.location|type == "string") or .location == null) then . else error("invalid last location") end' "$LAST_LOCATION_FILE" 2>/dev/null || printf '%s' '{"location":null}'; }
@@ -842,8 +938,19 @@ start_cli_update() {
   printf '%s\n' "$job_id"
 }
 
-require_prerequisites
+command -v jq >/dev/null 2>&1 || error_json unknown DEPENDENCY_MISSING 'jq is unavailable' 'Install jq before starting Panel v2.' null 0 false
 read_request
+
+if [ "$ACTION" = panel.snapshot.get ]; then
+  ok_json "$ACTION" "$(snapshot_data)"
+fi
+case "$ACTION" in
+  vpn.status.get)
+    [ "$(printf '%s' "$REQUEST_BODY" | jq -r '.background // false')" = true ] && snapshot_refresh_schedule 600 || true ;;
+  panel.status.refresh|panel.locations.refresh|exclusions.mode.set|vpn.connect.last|vpn.connect.fastest|vpn.connect.location|vpn.disconnect)
+    snapshot_refresh_schedule 600 || true ;;
+esac
+require_prerequisites
 
 case "$ACTION" in
   cli.update.status)
@@ -859,17 +966,17 @@ case "$ACTION" in
     ;;
   vpn.status.get)
     new_data_file
-    status_data
+    if [ "$(printf '%s' "$REQUEST_BODY" | jq -r '.background // false')" = true ]; then background_read_data status; else status_data; fi
     ok_json "$ACTION" "$(cat "$DATA_FILE")"
     ;;
   locations.list)
     new_data_file
-    locations_data
+    if [ "$(printf '%s' "$REQUEST_BODY" | jq -r '.background // false')" = true ]; then background_read_data locations; else locations_data; fi
     ok_json "$ACTION" "$(cat "$DATA_FILE")"
     ;;
   exclusions.mode.get)
     new_data_file
-    mode_data
+    if [ "$(printf '%s' "$REQUEST_BODY" | jq -r '.background // false')" = true ]; then background_read_data mode; else mode_data; fi
     ok_json "$ACTION" "$(cat "$DATA_FILE")"
     ;;
   exclusions.sync.get)
@@ -941,18 +1048,22 @@ case "$ACTION" in
     ;;
   panel.status.refresh)
     new_data_file
+    acquire_user_lock
     status_data
     status="$(cat "$DATA_FILE")"
     new_data_file
     mode_data
     mode="$(cat "$DATA_FILE")"
+    release_lock
     record_user_event 'status.refresh' 'Статус и режим обновлены' info
     ok_json "$ACTION" "$(jq -cn --argjson status "$status" --argjson mode "$mode" '{status:$status,mode:$mode}')"
     ;;
   panel.locations.refresh)
     new_data_file
+    acquire_user_lock
     locations_data
     locations="$(cat "$DATA_FILE")"
+    release_lock
     record_user_event 'locations.refresh' 'Список локаций обновлён' info
     ok_json "$ACTION" "$locations"
     ;;
@@ -990,6 +1101,11 @@ case "$ACTION" in
     activity_page_data "$day" "$offset" || error_json "$ACTION" STORAGE_ERROR 'Could not read activity journal' 'The panel journal could not be read.' null 0 false
     ok_json_file "$ACTION" "$DATA_FILE"
     ;;
+  activity.recent)
+    new_data_file
+    activity_recent_data || error_json "$ACTION" STORAGE_ERROR 'Could not read recent activity' 'The panel journal could not be read.' null 0 false
+    ok_json_file "$ACTION" "$DATA_FILE"
+    ;;
   activity.download)
     day="$(activity_day_from_request)" || error_json "$ACTION" INVALID_DATE 'Invalid journal date' 'Use YYYY-MM-DD.' null 0 false
     send_activity_download "$day"
@@ -1010,7 +1126,7 @@ case "$ACTION" in
   exclusions.mode.set)
     mode="$(printf '%s' "$REQUEST_BODY" | jq -r '.mode // empty')"
     case "$mode" in general|selective) ;; *) error_json "$ACTION" INVALID_MODE 'Invalid exclusion mode' 'Use general or selective.' null 0 false ;; esac
-    acquire_lock
+    acquire_user_lock
     run_cli site-exclusions mode "$mode" || error_json "$ACTION" INTERNAL_ERROR 'Could not start AdGuard VPN CLI' 'Temporary command files could not be created.' null 0 false
     release_lock
     [ "$RUN_RC" -eq 0 ] && [ "$RUN_NOT_LOGGED_IN" = false ] || run_error "$ACTION"
@@ -1021,6 +1137,7 @@ case "$ACTION" in
       outcome=changed
       case "$mode" in general) label='Режим переключён: General' ;; selective) label='Режим переключён: Selective' ;; esac
     fi
+    save_json_file "$MODE_CACHE_FILE" "$(jq -cn --arg value "$mode" --argjson checked_at "$(date +%s)" '{value:$value,checked_at:$checked_at}')" || true
     record_user_event 'mode.set' "$label" success
     ok_json "$ACTION" "$(jq -cn --arg value "$mode" --arg outcome "$outcome" '{value:$value,outcome:$outcome}')"
     ;;
@@ -1088,6 +1205,7 @@ case "$ACTION" in
       location_data="$(cat "$DATA_FILE")"
       locations_refreshed=true
       jq -cn --arg location "$target" '{connected:true,location:$location,last_location:$location,transport_mode:null,interface:null,warnings:[]}' > "$DATA_FILE"
+      cache_status_current
     fi
     save_current_location
     vpn_intent_write active || error_json "$ACTION" STORAGE_ERROR 'Could not save VPN intent' 'The panel storage is unavailable.' null 0 false
@@ -1105,7 +1223,7 @@ case "$ACTION" in
   favorites.add|favorites.remove)
     key="$(location_key_from_request)"
     [ -n "$key" ] && [ "${#key}" -le 512 ] || error_json "$ACTION" INVALID_LOCATION 'Location is required' 'Pass a location_key returned by locations.list.' null 0 false
-    acquire_lock
+    acquire_user_lock
     current="$(favorites_data)"
     case "$ACTION" in
       favorites.add) updated="$(printf '%s' "$current" | jq -c --arg key "$key" 'if index($key) then . else . + [$key] end')" ;;

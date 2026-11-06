@@ -10,6 +10,7 @@ BEGIN='# BEGIN adguard-vpn-panel-v2-exclusions'
 END='# END adguard-vpn-panel-v2-exclusions'
 JOB='* * * * * /opt/share/www/cgi-bin/exclusions-sync.sh scheduled >/dev/null 2>&1 # adguard-vpn-panel-v2-exclusions'
 RECOVERY_JOB='* * * * * /opt/share/www/cgi-bin/vpn-recovery.sh scheduled >/dev/null 2>&1 # adguard-vpn-panel-v2-recovery'
+SNAPSHOT_JOB='* * * * * /opt/share/www/cgi-bin/snapshot-refresh.sh scheduled >/dev/null 2>&1 # adguard-vpn-panel-v2-snapshot'
 LEGACY="$JOB"
 
 helper() {
@@ -22,15 +23,16 @@ assert_managed_prefix() {
   [[ "$(sed -n '2p' "$file")" == 'SHELL=/opt/bin/sh' ]]
   [[ "$(sed -n '3p' "$file")" == "$JOB" ]]
   [[ "$(sed -n '4p' "$file")" == "$RECOVERY_JOB" ]]
-  [[ "$(sed -n '5p' "$file")" == 'SHELL=/bin/sh' ]]
-  [[ "$(sed -n '6p' "$file")" == "$END" ]]
+  [[ "$(sed -n '5p' "$file")" == "$SNAPSHOT_JOB" ]]
+  [[ "$(sed -n '6p' "$file")" == 'SHELL=/bin/sh' ]]
+  [[ "$(sed -n '7p' "$file")" == "$END" ]]
   helper verify "$file"
 }
 
 : > "$TMP/empty"
 helper build "$TMP/empty" "$TMP/from-empty"
 assert_managed_prefix "$TMP/from-empty"
-[[ "$(wc -l < "$TMP/from-empty" | tr -d ' ')" == 6 ]]
+[[ "$(wc -l < "$TMP/from-empty" | tr -d ' ')" == 7 ]]
 
 printf '%s\n' \
   '15 4 * * * /opt/bin/custom-before' \
@@ -39,7 +41,7 @@ printf '%s\n' \
   '30 5 * * * /opt/bin/custom-after' > "$TMP/legacy"
 helper build "$TMP/legacy" "$TMP/migrated"
 assert_managed_prefix "$TMP/migrated"
-sed -n '7,$p' "$TMP/migrated" > "$TMP/migrated-remainder"
+sed -n '8,$p' "$TMP/migrated" > "$TMP/migrated-remainder"
 printf '%s\n' \
   '15 4 * * * /opt/bin/custom-before' \
   'SHELL=/opt/bin/ash' \
@@ -49,7 +51,11 @@ cmp "$TMP/expected-remainder" "$TMP/migrated-remainder"
 printf '%s\n' "$BEGIN" 'SHELL=/opt/bin/sh' "$JOB" 'SHELL=/bin/sh' "$END" '5 1 * * * /opt/bin/custom' > "$TMP/old-block"
 helper build "$TMP/old-block" "$TMP/old-upgraded"
 assert_managed_prefix "$TMP/old-upgraded"
-[[ "$(sed -n '7p' "$TMP/old-upgraded")" == '5 1 * * * /opt/bin/custom' ]]
+[[ "$(sed -n '8p' "$TMP/old-upgraded")" == '5 1 * * * /opt/bin/custom' ]]
+
+printf '%s\n' "$BEGIN" 'SHELL=/opt/bin/sh' "$JOB" "$RECOVERY_JOB" 'SHELL=/bin/sh' "$END" > "$TMP/current-block"
+helper build "$TMP/current-block" "$TMP/current-upgraded"
+assert_managed_prefix "$TMP/current-upgraded"
 
 helper build "$TMP/migrated" "$TMP/repeated"
 cmp "$TMP/migrated" "$TMP/repeated"

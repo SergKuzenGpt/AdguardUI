@@ -5,10 +5,12 @@ BLOCK_BEGIN='# BEGIN adguard-vpn-panel-v2-exclusions'
 BLOCK_END='# END adguard-vpn-panel-v2-exclusions'
 MARKER='# adguard-vpn-panel-v2-exclusions'
 RECOVERY_MARKER='# adguard-vpn-panel-v2-recovery'
+SNAPSHOT_MARKER='# adguard-vpn-panel-v2-snapshot'
 PANEL_SHELL='SHELL=/opt/bin/sh'
 RESTORE_SHELL='SHELL=/bin/sh'
 PANEL_JOB='* * * * * /opt/share/www/cgi-bin/exclusions-sync.sh scheduled >/dev/null 2>&1 # adguard-vpn-panel-v2-exclusions'
 RECOVERY_JOB='* * * * * /opt/share/www/cgi-bin/vpn-recovery.sh scheduled >/dev/null 2>&1 # adguard-vpn-panel-v2-recovery'
+SNAPSHOT_JOB='* * * * * /opt/share/www/cgi-bin/snapshot-refresh.sh scheduled >/dev/null 2>&1 # adguard-vpn-panel-v2-snapshot'
 
 strip_managed_block() {
   strip_input="$1"
@@ -18,20 +20,23 @@ strip_managed_block() {
     -v end="$BLOCK_END" \
     -v marker="$MARKER" \
     -v recovery_marker="$RECOVERY_MARKER" \
+    -v snapshot_marker="$SNAPSHOT_MARKER" \
     -v panel_shell="$PANEL_SHELL" \
     -v restore_shell="$RESTORE_SHELL" \
     -v panel_job="$PANEL_JOB" \
-    -v recovery_job="$RECOVERY_JOB" '
+    -v recovery_job="$RECOVERY_JOB" \
+    -v snapshot_job="$SNAPSHOT_JOB" '
       $0 == begin {
         if (inside || seen) exit 20
         inside=1
         seen=1
         block_line=0
-        new_block=0
+        has_recovery=0
+        has_snapshot=0
         next
       }
       $0 == end {
-        if (!inside || !((block_line == 3 && !new_block) || (block_line == 4 && new_block))) exit 21
+        if (!inside || !((block_line == 3 && !has_recovery) || (block_line == 4 && has_recovery && !has_snapshot) || (block_line == 5 && has_snapshot))) exit 21
         inside=0
         next
       }
@@ -39,12 +44,14 @@ strip_managed_block() {
         block_line++
         if (block_line == 1 && $0 == panel_shell) next
         if (block_line == 2 && $0 == panel_job) next
-        if (block_line == 3 && $0 == recovery_job) { new_block=1; next }
+        if (block_line == 3 && $0 == recovery_job) { has_recovery=1; next }
         if (block_line == 3 && $0 == restore_shell) next
-        if (block_line == 4 && new_block && $0 == restore_shell) next
+        if (block_line == 4 && has_recovery && $0 == snapshot_job) { has_snapshot=1; next }
+        if (block_line == 4 && has_recovery && $0 == restore_shell) next
+        if (block_line == 5 && has_snapshot && $0 == restore_shell) next
         exit 22
       }
-      index($0, marker) || index($0, recovery_marker) { next }
+      index($0, marker) || index($0, recovery_marker) || index($0, snapshot_marker) { next }
       { print }
       END { if (inside) exit 23 }
     ' "$strip_input" > "$strip_output"
@@ -64,6 +71,7 @@ build_crontab() {
     printf '%s\n' "$PANEL_SHELL"
     printf '%s\n' "$PANEL_JOB"
     printf '%s\n' "$RECOVERY_JOB"
+    printf '%s\n' "$SNAPSHOT_JOB"
     printf '%s\n' "$RESTORE_SHELL"
     printf '%s\n' "$BLOCK_END"
     cat "$remainder"
@@ -78,12 +86,14 @@ verify_crontab() {
   [ "$(sed -n '2p' "$verify_input")" = "$PANEL_SHELL" ] || return 1
   [ "$(sed -n '3p' "$verify_input")" = "$PANEL_JOB" ] || return 1
   [ "$(sed -n '4p' "$verify_input")" = "$RECOVERY_JOB" ] || return 1
-  [ "$(sed -n '5p' "$verify_input")" = "$RESTORE_SHELL" ] || return 1
-  [ "$(sed -n '6p' "$verify_input")" = "$BLOCK_END" ] || return 1
+  [ "$(sed -n '5p' "$verify_input")" = "$SNAPSHOT_JOB" ] || return 1
+  [ "$(sed -n '6p' "$verify_input")" = "$RESTORE_SHELL" ] || return 1
+  [ "$(sed -n '7p' "$verify_input")" = "$BLOCK_END" ] || return 1
   [ "$(grep -Fxc "$BLOCK_BEGIN" "$verify_input")" -eq 1 ] || return 1
   [ "$(grep -Fxc "$BLOCK_END" "$verify_input")" -eq 1 ] || return 1
   [ "$(grep -Fc "$MARKER" "$verify_input")" -eq 1 ] || return 1
   [ "$(grep -Fc "$RECOVERY_MARKER" "$verify_input")" -eq 1 ] || return 1
+  [ "$(grep -Fc "$SNAPSHOT_MARKER" "$verify_input")" -eq 1 ] || return 1
 }
 
 case "${1:-}" in

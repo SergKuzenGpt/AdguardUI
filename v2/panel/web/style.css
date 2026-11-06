@@ -514,6 +514,7 @@ button:disabled { color: var(--disabled-text); border-color: var(--disabled-bord
 td button.current-btn { border-color: var(--current-border); background: linear-gradient(180deg, var(--current-top), var(--success-deep)); color: var(--current-text); }
 
 .recent-actions { list-style: none; margin: 0; padding: 0; }
+.recent-panel #recentPreview { min-height: 132px; }
 .recent-actions li { display: flex; align-items: flex-start; gap: 10px; min-height: 32px; padding: 6px 0; border-bottom: 1px solid var(--border-soft); }
 .recent-actions li:last-child { padding-bottom: 0; border-bottom: 0; }
 .recent-empty { color: var(--muted); }
@@ -695,6 +696,7 @@ input[type="range"] { width: 100%; height: 4px; padding: 0; border: 0; border-ra
   .vpn-actions button { min-height: 40px; }
   .segmented-control button { min-height: 38px; }
   .recent-actions li { gap: 7px; padding: 7px 0; }
+  .recent-panel #recentPreview { min-height: 168px; }
   .recent-time { flex-basis: 40px; }
   .locations-header button { min-height: 38px; }
   .search-row { width: 100%; }

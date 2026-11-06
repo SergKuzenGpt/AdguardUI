@@ -21,7 +21,7 @@ assert.equal(context.loginIsPending({ running:true, exit_code:null }), true);
 assert.equal(context.loginIsPending({ running:false, exit_code:null }), true, 'start race must keep polling');
 assert.equal(context.loginIsPending({ running:false, exit_code:0 }), false);
 assert.match(app, /result\?\.error\?\.code === 'NOT_LOGGED_IN'\) setAuthRequired\(true\)/);
-assert.match(app, /refreshInitialCore\(\)/);
+assert.match(app, /refreshInitialStatus\(\)/);
 assert.match(app, /auth\.login\.speed/);
 
 const authStart = app.indexOf('function setAuthRequired');
@@ -34,7 +34,7 @@ const button = () => ({ disabled:false, hasAttribute:() => false, classList:{ to
 const loginButton = button();
 const busyContext = {
   state:{ busy:false, authRequired:false, appearanceReady:true, currentStatus:null, currentMode:null, exclusions:null, loginData:null },
-  el:{ btnLogin:loginButton, btnLoginSpeed:button(), btnDisconnect:button(), btnModeGeneral:button(), btnModeSelective:button() },
+  el:{ btnLogin:loginButton, btnLoginSpeed:button(), btnDisconnect:button(), btnConnectLast:button(), btnFastest:button(), btnRefreshStatus:button(), btnRefreshLocations:button(), btnModeGeneral:button(), btnModeSelective:button(), btnCliUpdate:button(), cliUpdateNotice:button(), cliUpdateMessage:{} },
   document:{ querySelectorAll:() => [loginButton] },
   setAppearanceControlsDisabled:() => {},
   setExclusionsControls:() => {},

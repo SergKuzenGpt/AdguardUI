@@ -1,5 +1,5 @@
 const API_URL = '/cgi-bin/vpn.cgi';
-const PANEL_VERSION = '2.7.1';
+const PANEL_VERSION = '2.9.2';
 const q = (id) => document.getElementById(id);
 
 const countryTranslations = { Ukraine:'Украина', Lithuania:'Литва', Moldova:'Молдова', Estonia:'Эстония', Poland:'Польша', Sweden:'Швеция', Romania:'Румыния', Czechia:'Чехия', Denmark:'Дания', Austria:'Австрия', Latvia:'Латвия', Russia:'Россия', Slovakia:'Словакия', Bulgaria:'Болгария', Croatia:'Хорватия', Germany:'Германия', Belgium:'Бельгия', Italy:'Италия', Switzerland:'Швейцария', 'United Kingdom':'Великобритания', France:'Франция', Netherlands:'Нидерланды', Finland:'Финляндия', Kazakhstan:'Казахстан', Spain:'Испания', Norway:'Норвегия', Luxembourg:'Люксембург', Ireland:'Ирландия', Serbia:'Сербия', Egypt:'Египет', Hungary:'Венгрия', Greece:'Греция', Turkey:'Турция', Portugal:'Португалия', Iceland:'Исландия', Cyprus:'Кипр', Israel:'Израиль', 'United States':'США', Canada:'Канада', Nepal:'Непал', Nigeria:'Нигерия', UAE:'ОАЭ', Mexico:'Мексика', China:'Китай', 'South Korea':'Южная Корея', Colombia:'Колумбия', Thailand:'Таиланд', Taiwan:'Тайвань', Singapore:'Сингапур', Vietnam:'Вьетнам', Cambodia:'Камбоджа', 'South Africa':'ЮАР', Philippines:'Филиппины', India:'Индия', Chile:'Чили', Brazil:'Бразилия', Indonesia:'Индонезия', Argentina:'Аргентина', Japan:'Япония', 'Hong Kong':'Гонконг', 'New Zealand':'Новая Зеландия', Peru:'Перу', Australia:'Австралия' };
@@ -8,7 +8,7 @@ const countriesLc = Object.fromEntries(Object.entries(countryTranslations).map((
 const citiesLc = Object.fromEntries(Object.entries(cityTranslations).map(([key, value]) => [key.toLowerCase(), value]));
 const regionNames = typeof Intl.DisplayNames === 'function' ? new Intl.DisplayNames(['ru'], { type: 'region' }) : null;
 
-const state = { locations: [], favorites: new Set(), filter: '', currentStatus: null, currentMode: null, recentActions: [], activityOffset: 0, activityHasMore: false, healthExpanded: false, appearance: null, appearanceReady: false, busy: false, toastTimer: null, authRequired: false, loginTimer: null, loginClockTimer: null, loginData: null, exclusionsTimer: null, exclusionsJobId: null, exclusionsPollFailures: 0, exclusions: null, updateNotice: null, updateStatus: null, updateTimer: null };
+const state = { locations: [], favorites: new Set(), filter: '', currentStatus: null, currentMode: null, renderedLocationsHtml:null, statusEpoch:0, modeEpoch:0, locationsEpoch:0, journalEntries: [], previewEvents: [], previewLoaded: false, previewError: false, previewRequestId: 0, activityOffset: 0, activityHasMore: false, healthExpanded: false, appearance: null, appearanceReady: false, busy: false, toastTimer: null, authRequired: false, loginTimer: null, loginClockTimer: null, loginData: null, exclusionsTimer: null, exclusionsJobId: null, exclusionsPollFailures: 0, exclusions: null, updateNotice: null, updateStatus: null, updateTimer: null };
 const el = Object.fromEntries(['statusPanel','statusOrb','statusBadge','locationBadge','locationRow','locationLabel','modeText','locationsBody','recentPreview','recentActions','activityDay','btnDownloadActivity','btnClearActivity','btnLoadMoreActivity','toast','btnLogin','loginModal','btnCloseLogin','loginHint','loginLink','loginExpires','loginProgress','btnDiagnostics','diagnosticsModal','btnCloseDiagnostics','btnVersionHistory','versionHistoryModal','btnCloseVersionHistory','versionHistory','btnExclusions','exclusionsModal','btnCloseExclusions','btnExclusionsSync','exclusionsSchedule','btnSaveExclusionsSchedule','exclusionsSchedulerStatus','exclusionsSchedulerDecision','exclusionsSchedulerDetails','exclusionsTaskStatus','exclusionsTaskTitle','exclusionsTaskStats','exclusionsTaskMessage','exclusionsProgress','exclusionsProgressBar','generalExclusionsUrl','selectiveExclusionsUrl','btnSaveGeneralUrl','btnSaveSelectiveUrl','generalExclusionsState','selectiveExclusionsState','generalExclusionsSummary','selectiveExclusionsSummary','btnClearExclusions','btnRefreshStatus','btnRefreshLocations','btnRefreshHealth','healthStatus','btnConnectLast','btnFastest','btnDisconnect','btnModeGeneral','btnModeSelective','btnThemeEvening','btnThemeNight','btnThemeDay','btnClearFilter','filterInput','rangeOpacity','rangeBgSize','rangeBgX','rangeBgY','valueOpacity','valueBgSize','valueBgX','valueBgY','inputFilePoster','inputFileFavicon','posterFileName','faviconFileName','btnUploadPoster','btnUploadFavicon'].map((id) => [id, q(id)]));
 
 el.btnLoginSpeed = q('btnLoginSpeed');
@@ -87,6 +87,7 @@ function renderUpdateStatus(status) {
   updateSmartButtons(); renderLocationSelection(); setAuthRequired(state.authRequired);
   if (previous === 'running' && status?.result === 'success') showToast(status.message || 'CLI обновлён', 'success', 4200);
   if (previous === 'running' && status?.result === 'error') showToast(status.message || 'Обновление CLI не завершено', 'error-toast', 6000);
+  if (previous === 'running' && (status?.result === 'success' || status?.result === 'error')) refreshVisibleActivity();
 }
 async function pollCliUpdate() {
   window.clearTimeout(state.updateTimer);
@@ -155,6 +156,12 @@ function uniqueActivityEntries(entries) {
     return true;
   });
 }
+function renderRecentPreview() {
+  if (!state.previewLoaded) { el.recentPreview.innerHTML = '<li class="recent-empty">Загружаем действия…</li>'; return; }
+  if (state.previewError) { el.recentPreview.innerHTML = '<li class="recent-empty">Не удалось загрузить действия</li>'; return; }
+  const preview = uniqueActivityEntries(state.previewEvents).slice().sort((left, right) => Number(right.timestamp_ms) - Number(left.timestamp_ms)).slice(0, 3);
+  el.recentPreview.innerHTML = preview.length ? preview.map((item) => { const suffix = item.location ? `: ${locationLabel(item.location)}` : ''; return `<li class="recent-${escapeHtml(item.result || 'success')}"><span class="recent-time">${escapeHtml(new Date(item.timestamp_ms).toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit' }))}</span><span class="recent-text"><strong>${escapeHtml(item.label)}${escapeHtml(suffix)}</strong></span></li>`; }).join('') : '<li class="recent-empty">Действий пока нет</li>';
+}
 function renderRecentActions() {
   const renderCli = (item) => {
     const time = new Date(item.timestamp_ms).toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit' });
@@ -173,7 +180,7 @@ function renderRecentActions() {
     const details = Object.keys(detail).length ? `<details class="cli-output"><summary>Детали scheduler</summary><pre>${escapeHtml(JSON.stringify(detail, null, 2))}</pre></details>` : '';
     return `<li class="recent-${escapeHtml(item.result === 'error' ? 'error' : 'success')}"><span class="recent-time">${escapeHtml(new Date(item.timestamp_ms).toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit' }))}</span><span class="recent-text"><strong>${escapeHtml(item.label || 'Решение scheduler')}</strong>${details}</span></li>`;
   };
-  const activityEntries = uniqueActivityEntries(state.recentActions).slice().sort((left, right) => Number(right.timestamp_ms) - Number(left.timestamp_ms));
+  const activityEntries = uniqueActivityEntries(state.journalEntries).slice().sort((left, right) => Number(right.timestamp_ms) - Number(left.timestamp_ms));
   const diagnosticEntries = activityEntries.map((item) => {
     if (item.kind === 'cli') return renderCli(item);
     if (item.kind === 'exclusions-sync') return renderSync(item);
@@ -184,8 +191,6 @@ function renderRecentActions() {
     return '';
   }).filter(Boolean);
   el.recentActions.innerHTML = diagnosticEntries.length ? diagnosticEntries.join('') : '<li class="recent-empty">Запусков CLI пока нет</li>';
-  const preview = activityEntries.filter((item) => item.kind === 'event').slice(0, 3);
-  el.recentPreview.innerHTML = preview.length ? preview.map((item) => { const suffix = item.location ? `: ${locationLabel(item.location)}` : ''; return `<li class="recent-${escapeHtml(item.result || 'success')}"><span class="recent-time">${escapeHtml(new Date(item.timestamp_ms).toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit' }))}</span><span class="recent-text"><strong>${escapeHtml(item.label)}${escapeHtml(suffix)}</strong></span></li>`; }).join('') : '<li class="recent-empty">Действий пока нет</li>';
 }
 const exclusionsPhaseLabels = { queued:'В очереди', starting:'Запуск', downloading:'Загрузка', parsing_source:'Проверка источника', reading_cli:'Чтение CLI', diffing:'Расчёт изменений', adding:'Добавление', removing:'Удаление', retrying_add:'Повтор добавлений', retrying_remove:'Повтор удалений', verifying:'Проверка результата', clearing:'Очистка', mode_complete:'Режим завершён', mode_failed:'Ошибка режима' };
 const formatDateTime = (value) => value ? new Date(value).toLocaleString('ru-RU') : '';
@@ -284,7 +289,7 @@ async function pollExclusions() {
     const completedJob = !!state.exclusionsJobId;
     state.exclusionsJobId = null;
     state.exclusionsPollFailures = 0;
-    if (completedJob) await Promise.allSettled([refreshActivityDays(), refreshActivity(), refreshStatusAndMode()]);
+    if (completedJob) await Promise.allSettled([refreshVisibleActivity(), refreshStatusAndMode()]);
     if (exclusionsModalIsOpen()) scheduleExclusionsPoll(15000); else stopExclusionsPolling();
   } catch (error) {
     state.exclusionsPollFailures += 1;
@@ -317,12 +322,12 @@ function restoreIdleButtonStates() {
   updateActivityLoadMore();
 }
 function updateSmartButtons() {
+  el.btnModeGeneral.classList.toggle('active-mode', state.currentMode?.value === 'general');
+  el.btnModeSelective.classList.toggle('active-mode', state.currentMode?.value === 'selective');
   if (state.busy) return;
   const updating = state.updateStatus?.result === 'running';
   el.btnDisconnect.disabled = updating || !(state.currentStatus && state.currentStatus.connected);
   [el.btnConnectLast, el.btnFastest, el.btnRefreshStatus, el.btnRefreshLocations, el.btnModeGeneral, el.btnModeSelective].forEach((button) => { button.disabled = updating; });
-  el.btnModeGeneral.classList.toggle('active-mode', state.currentMode?.value === 'general');
-  el.btnModeSelective.classList.toggle('active-mode', state.currentMode?.value === 'selective');
   setExclusionsControls(state.exclusions?.status?.active_job);
 }
 async function api(action, payload = {}, options = {}) {
@@ -332,7 +337,7 @@ async function api(action, payload = {}, options = {}) {
   setUpdateNotice(result?.update);
   if (result?.error?.code === 'NOT_LOGGED_IN') setAuthRequired(true);
   if (result?.error?.code === 'LOGIN_NOT_ACTIVE') result.error.message = 'Вход уже не ожидает подтверждения.';
-  if (!response.ok || !result.ok) { const error = new Error(({ CLI_ERROR:'Ошибка команды VPN', CLI_TIMEOUT:'Время ожидания команды VPN истекло', NOT_LOGGED_IN:'Требуется вход в AdGuard VPN. Нажмите «Войти».', LOGIN_START_FAILED:'Не удалось запустить вход в AdGuard VPN.', OPERATION_IN_PROGRESS:'Другая операция VPN ещё выполняется', INVALID_APPEARANCE:'Некорректные настройки оформления', INVALID_ASSET:'Некорректный файл изображения' }[result.error?.code]) || result.error?.message || `Ошибка запроса (HTTP ${response.status})`); error.code = result.error?.code; throw error; }
+  if (!response.ok || !result.ok) { const error = new Error(({ CLI_ERROR:'Ошибка команды VPN', CLI_TIMEOUT:'Время ожидания команды VPN истекло', NOT_LOGGED_IN:'Требуется вход в AdGuard VPN. Нажмите «Войти».', LOGIN_START_FAILED:'Не удалось запустить вход в AdGuard VPN.', OPERATION_IN_PROGRESS:'Другая операция VPN ещё выполняется', INVALID_APPEARANCE:'Некорректные настройки оформления', INVALID_ASSET:'Некорректный файл изображения' }[result.error?.code]) || result.error?.message || `Ошибка запроса (HTTP ${response.status})`); error.code = result.error?.code; error.coalesceSince = Number(result.error?.details) || 0; throw error; }
   return result.data;
 }
 function activeAppearanceDevice() { return window.innerWidth <= 640 ? 'mobile' : 'desktop'; }
@@ -413,14 +418,16 @@ async function uploadImage(type, input, maxBytes) {
   applyAppearance({ ...state.appearance, assets:result.settings?.assets || state.appearance?.assets }, true, true);
 }
 function renderStatus(status) {
+  if (JSON.stringify(state.currentStatus) === JSON.stringify(status || null)) return;
   state.currentStatus = status || null;
   el.statusPanel.dataset.state = status?.connected ? 'connected' : status ? 'disconnected' : 'unknown';
   if (status?.connected) { el.statusBadge.textContent = 'Подключён'; el.statusBadge.className = 'status-badge status-online'; el.locationLabel.textContent = 'Текущая локация:'; el.locationBadge.textContent = locationLabel(status.location); el.locationBadge.className = 'location-badge'; el.locationRow.style.display = ''; }
   else if (status?.reconnecting) { el.statusBadge.textContent = 'Переподключение'; el.statusBadge.className = 'status-badge status-offline'; el.locationLabel.textContent = 'Локация:'; el.locationBadge.textContent = locationLabel(status.location); el.locationBadge.className = 'location-badge'; el.locationRow.style.display = ''; }
   else { el.statusBadge.textContent = status ? 'Отключён' : '—'; el.statusBadge.className = 'status-badge status-offline'; el.locationLabel.textContent = 'Последняя локация:'; el.locationBadge.textContent = status?.last_location ? `${locationLabel(status.last_location)} (последняя)` : '—'; el.locationBadge.className = 'location-badge location-offline'; el.locationRow.style.display = status?.last_location ? '' : 'none'; }
   updateSmartButtons();
+  renderLocationSelection();
 }
-function renderMode(mode) { state.currentMode = mode || null; el.modeText.textContent = modeLabel(mode?.value); updateSmartButtons(); }
+function renderMode(mode) { if (state.currentMode?.value === mode?.value) return; state.currentMode = mode || null; el.modeText.textContent = modeLabel(mode?.value); updateSmartButtons(); }
 function renderHealth(data) {
   const rows = [
     ['AdGuard VPN CLI', data.cli?.available, data.cli?.path],
@@ -443,14 +450,15 @@ function filteredLocations() {
   return filter ? items.filter((item) => [item.country,item.city,translateCountry(item.country, item.iso),translateCity(item.city)].some((value) => String(value).toLowerCase().includes(filter))) : items;
 }
 function renderLocations() {
-  const rows = filteredLocations(); if (!rows.length) { el.locationsBody.innerHTML = '<tr><td colspan="5">Ничего не найдено</td></tr>'; return; }
+  const rows = filteredLocations(); if (!rows.length) { const html = '<tr><td colspan="5">Ничего не найдено</td></tr>'; if (state.renderedLocationsHtml !== html) { el.locationsBody.innerHTML = html; state.renderedLocationsHtml = html; } return; }
   let hadFavorite = false; let divider = false;
-  el.locationsBody.innerHTML = rows.map((item) => {
+  const html = rows.map((item) => {
     const favorite = isFavorite(item), current = isCurrent(item), selected = isStatusLocation(item); let separator = '';
     if (favorite) hadFavorite = true; else if (hadFavorite && !divider && !state.filter.trim()) { divider = true; separator = '<tr class="favorites-divider"><td colspan="5"><div class="favorites-divider-line"></div></td></tr>'; }
     const country = translateCountry(item.country, item.iso), city = translateCity(item.city), ping = item.ping_ms == null ? '—' : `${item.ping_ms} ms`;
     return `${separator}<tr class="${selected ? 'current-row' : ''}"><td class="col-country" title="${escapeHtml(country)}">${escapeHtml(country)}</td><td class="col-city" title="${escapeHtml(city)}">${escapeHtml(city)}</td><td class="col-ping">${escapeHtml(ping)}</td><td class="col-fav"><button class="fav-btn ${favorite ? 'fav-active' : 'fav-idle'}" data-favorite="${escapeHtml(item.location_key)}">${favorite ? '★' : '☆'}</button></td><td class="col-action"><button class="${current ? 'current-btn' : ''}" data-location="${escapeHtml(item.location_key)}" ${current ? 'disabled' : ''}>${current ? 'Текущая' : 'Подкл.'}</button></td></tr>`;
   }).join('');
+  if (state.renderedLocationsHtml !== html) { el.locationsBody.innerHTML = html; state.renderedLocationsHtml = html; }
 }
 function renderLocationSelection() {
   document.querySelectorAll('[data-location]').forEach((button) => {
@@ -464,39 +472,105 @@ function renderLocationSelection() {
   });
 }
 async function refreshStatusAndMode() {
-  const [statusResult, modeResult] = await Promise.allSettled([api('vpn.status.get'), api('exclusions.mode.get')]);
+  state.statusEpoch += 1; state.modeEpoch += 1;
+  const statusResult = await Promise.resolve().then(() => api('vpn.status.get')).then((value) => ({ status:'fulfilled', value }), (reason) => ({ status:'rejected', reason }));
   if (statusResult.status === 'fulfilled') renderStatus(statusResult.value);
+  const modeResult = await Promise.resolve().then(() => api('exclusions.mode.get')).then((value) => ({ status:'fulfilled', value }), (reason) => ({ status:'rejected', reason }));
   if (modeResult.status === 'fulfilled') renderMode(modeResult.value);
   const failed = [statusResult, modeResult].find((result) => result.status === 'rejected');
   if (failed) throw failed.reason;
 }
-async function refreshInitialCore() {
-  const status = await api('vpn.status.get');
-  renderStatus(status);
-  const results = await Promise.allSettled([api('exclusions.mode.get'), refreshLocations(), refreshExclusions()]);
-  const mode = results[0]; if (mode.status === 'fulfilled') renderMode(mode.value);
-  const failed = results.find((result) => result.status === 'rejected'); if (failed) throw failed.reason;
-}
-async function refreshLocations() { const [locations, favorites] = await Promise.all([api('locations.list'), api('favorites.list')]); state.locations = Array.isArray(locations.locations) ? locations.locations : []; state.favorites = new Set(favorites.favorites || []); renderLocations(); }
+async function refreshLocations(isCurrent = () => true) { const [locations, favorites] = await Promise.all([api('locations.list'), api('favorites.list')]); if (!isCurrent()) return; state.locations = Array.isArray(locations.locations) ? locations.locations : []; state.favorites = new Set(favorites.favorites || []); renderLocations(); }
 async function syncAfterFailedConnect() {
-  const [statusResult] = await Promise.allSettled([api('vpn.status.get'), refreshLocations()]);
-  if (statusResult.status === 'fulfilled') renderStatus(statusResult.value);
+  const statusEpoch = state.statusEpoch;
+  const locationsEpoch = ++state.locationsEpoch;
+  const isCurrent = () => statusEpoch === state.statusEpoch && locationsEpoch === state.locationsEpoch;
+  try { const status = await api('vpn.status.get'); if (isCurrent()) renderStatus(status); } catch { /* Keep the original connection error visible. */ }
+  if (isCurrent()) await refreshLocations(isCurrent).catch(() => {});
+}
+async function backgroundApi(action) {
+  let lastError;
+  let coalesceSince = 0;
+  for (const delay of [0, 1000, 2000, 4000, 8000, 16000, 16000, 16000, 16000]) {
+    if (delay) await wait(delay);
+    if (state.busy) { lastError = new Error('Другая операция VPN ещё выполняется'); lastError.code = 'OPERATION_IN_PROGRESS'; continue; }
+    try { return await api(action, { background:true, ...(coalesceSince ? { coalesce_since:coalesceSince } : {}) }); }
+    catch (error) { if (error.code !== 'OPERATION_IN_PROGRESS') throw error; lastError = error; if (!coalesceSince) coalesceSince = error.coalesceSince; }
+  }
+  throw lastError;
+}
+function loadSnapshot(data) {
+  applyAppearance(data.appearance);
+  state.appearanceReady = true;
+  setAppearanceControlsDisabled(false);
+  if (data.status) renderStatus(data.status);
+  if (data.mode) renderMode(data.mode);
+  if (Array.isArray(data.locations?.locations)) state.locations = data.locations.locations;
+  state.favorites = new Set(data.favorites || []);
+  if (Array.isArray(data.locations?.locations)) renderLocations();
+}
+async function refreshInitialStatus() {
+  const epoch = state.statusEpoch;
+  try { const status = await backgroundApi('vpn.status.get'); if (epoch === state.statusEpoch) renderStatus(status); }
+  catch (error) { if (epoch === state.statusEpoch) { renderStatus(null); showToast(error.message, 'error-toast', 4200); } }
+}
+async function refreshInitialCachedData(action, epochKey, apply) {
+  const epoch = state[epochKey];
+  try { const data = await backgroundApi(action); while (state.busy && epoch === state[epochKey]) await wait(100); if (epoch === state[epochKey]) apply(data); }
+  catch (error) { if (epoch === state[epochKey]) showToast(error.message, 'error-toast', 4200); }
 }
 const localDay = () => new Date().toLocaleDateString('sv-SE');
+async function refreshRecentPreview() {
+  const requestId = ++state.previewRequestId;
+  try {
+    const data = await api('activity.recent');
+    if (requestId !== state.previewRequestId) return;
+    state.previewEvents = uniqueActivityEntries(Array.isArray(data.entries) ? data.entries.filter((item) => item?.kind === 'event') : []);
+    state.previewLoaded = true;
+    state.previewError = false;
+    renderRecentPreview();
+  } catch (error) {
+    if (requestId === state.previewRequestId && !state.previewLoaded) {
+      state.previewLoaded = true;
+      state.previewError = true;
+      renderRecentPreview();
+    }
+    throw error;
+  }
+}
 async function refreshActivityDays(selected = el.activityDay.value || localDay()) { const data = await api('activity.days'); const days = Array.from(new Set([localDay(), ...(Array.isArray(data.days) ? data.days : [])])).sort().reverse(); el.activityDay.innerHTML = days.map((day) => `<option value="${escapeHtml(day)}">${escapeHtml(day)}</option>`).join(''); el.activityDay.value = days.includes(selected) ? selected : localDay(); return days; }
 function updateActivityLoadMore() { el.btnLoadMoreActivity.classList.toggle('hidden', !state.activityHasMore); el.btnLoadMoreActivity.disabled = false; }
-async function refreshActivity(day = el.activityDay.value) { const data = await api('activity.list', day ? { date: day, offset:0 } : { offset:0 }); state.recentActions = uniqueActivityEntries(Array.isArray(data.entries) ? data.entries : []); state.activityOffset = Number(data.next_offset) || 0; state.activityHasMore = data.has_more === true; renderRecentActions(); updateActivityLoadMore(); }
-async function loadMoreActivity() { if (!state.activityHasMore) return; el.btnLoadMoreActivity.disabled = true; try { const data = await api('activity.list', { date:el.activityDay.value, offset:state.activityOffset }); const entries = Array.isArray(data.entries) ? data.entries : []; state.recentActions = uniqueActivityEntries([...entries, ...state.recentActions]); state.activityOffset = Number(data.next_offset) || state.activityOffset; state.activityHasMore = data.has_more === true; renderRecentActions(); } finally { updateActivityLoadMore(); } }
-async function execute(loading, success, operation, after, onError) {
+async function refreshActivity(day = el.activityDay.value) { const data = await api('activity.list', day ? { date: day, offset:0 } : { offset:0 }); state.journalEntries = uniqueActivityEntries(Array.isArray(data.entries) ? data.entries : []); state.activityOffset = Number(data.next_offset) || 0; state.activityHasMore = data.has_more === true; renderRecentActions(); updateActivityLoadMore(); }
+async function loadMoreActivity() { if (!state.activityHasMore) return; el.btnLoadMoreActivity.disabled = true; try { const data = await api('activity.list', { date:el.activityDay.value, offset:state.activityOffset }); const entries = Array.isArray(data.entries) ? data.entries : []; state.journalEntries = uniqueActivityEntries([...entries, ...state.journalEntries]); state.activityOffset = Number(data.next_offset) || state.activityOffset; state.activityHasMore = data.has_more === true; renderRecentActions(); } finally { updateActivityLoadMore(); } }
+async function refreshVisibleActivity({ silent = false } = {}) {
+  const requests = [refreshRecentPreview()];
+  if (!el.diagnosticsModal.classList.contains('hidden')) requests.push(refreshDiagnosticsJournal({ silent }));
+  await Promise.allSettled(requests);
+}
+async function execute(loading, success, operation, after, onError, { fastComplete = false } = {}) {
   if (state.busy) return; showToast(loading, 'loading', 0); setBusy(true);
-  try { const data = await operation(); const successMessage = await after?.(data); await refreshActivityDays(localDay()); await refreshActivity(localDay()); showToast(successMessage || success, 'success'); }
-  catch (error) { await onError?.().catch(() => {}); await refreshActivity().catch(() => {}); showToast(error.message, 'error-toast', 3200); }
-  finally { setBusy(false); }
+  let reconcile = null;
+  try {
+    const data = await operation();
+    const successMessage = await after?.(data);
+    if (!fastComplete) await refreshVisibleActivity();
+    showToast(successMessage || success, 'success');
+  } catch (error) {
+    if (fastComplete) reconcile = onError;
+    else { await onError?.().catch(() => {}); await refreshVisibleActivity(); }
+    showToast(error.message, 'error-toast', 3200);
+  } finally {
+    setBusy(false);
+    if (fastComplete) {
+      if (reconcile) void Promise.resolve().then(reconcile).catch(() => {});
+      void refreshVisibleActivity({ silent:true }).catch(() => {});
+    }
+  }
 }
 function updateClearFilterButton() { el.btnClearFilter.classList.toggle('hidden', !el.filterInput.value.trim()); }
 
-el.btnRefreshStatus.addEventListener('click', () => execute('Обновление статуса...', 'Статус и режим обновлены', () => api('panel.status.refresh'), async (data) => { renderStatus(data.status); renderMode(data.mode); renderLocations(); }));
-el.btnRefreshLocations.addEventListener('click', () => execute('Обновление списка локаций...', 'Список локаций обновлён', () => api('panel.locations.refresh'), async (data) => { state.locations = Array.isArray(data.locations) ? data.locations : []; renderLocations(); }));
+el.btnRefreshStatus.addEventListener('click', () => { state.statusEpoch += 1; state.modeEpoch += 1; execute('Обновление статуса...', 'Статус и режим обновлены', () => api('panel.status.refresh'), async (data) => { renderStatus(data.status); renderMode(data.mode); renderLocations(); }, null, { fastComplete:true }); });
+el.btnRefreshLocations.addEventListener('click', () => { state.locationsEpoch += 1; execute('Обновление списка локаций...', 'Список локаций обновлён', () => api('panel.locations.refresh'), async (data) => { state.locations = Array.isArray(data.locations) ? data.locations : []; renderLocations(); }, null, { fastComplete:true }); });
 el.btnRefreshHealth.addEventListener('click', () => {
   if (state.healthExpanded) {
     state.healthExpanded = false;
@@ -506,13 +580,13 @@ el.btnRefreshHealth.addEventListener('click', () => {
   }
   execute('Проверка диагностики...', 'Диагностика завершена', () => api('panel.diagnostics.run'), async (health) => renderHealth(health));
 });
-async function refreshDiagnosticsJournal() {
+async function refreshDiagnosticsJournal({ silent = false } = {}) {
   const today = localDay();
   try {
     await refreshActivityDays(today);
     await refreshActivity(today);
   } catch (error) {
-    showToast(error.message, 'error-toast', 3200);
+    if (!silent) showToast(error.message, 'error-toast', 3200);
   }
 }
 el.btnDiagnostics.addEventListener('click', () => { el.diagnosticsModal.classList.remove('hidden'); el.btnCloseDiagnostics.focus(); refreshDiagnosticsJournal(); });
@@ -594,8 +668,10 @@ async function pollLogin() {
 }
 async function completeLogin(outcome = 'authenticated') {
   setAuthRequired(false);
-  await Promise.allSettled([refreshStatusAndMode(), refreshLocations()]);
-  await refreshActivityDays().catch(() => {}); await refreshActivity().catch(() => {});
+  await refreshStatusAndMode().catch(() => {});
+  state.locationsEpoch += 1;
+  await refreshLocations().catch(() => {});
+  await refreshVisibleActivity();
   closeLogin();
   showToast(outcome === 'already_authenticated' ? 'Вход в AdGuard VPN уже выполнен' : 'Вход в AdGuard VPN выполнен', 'success');
 }
@@ -618,15 +694,16 @@ el.btnLoginSpeed.addEventListener('click', async () => {
 el.btnCloseLogin.addEventListener('click', closeLogin);
 el.loginModal.querySelector('[data-close-login]').addEventListener('click', closeLogin);
 document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !el.loginModal.classList.contains('hidden')) closeLogin(); });
-el.btnConnectLast.addEventListener('click', () => execute('Подключение к последней локации...', 'VPN подключён', () => api('vpn.connect.last'), async (status) => { renderStatus(status); renderLocations(); }, syncAfterFailedConnect));
-el.btnFastest.addEventListener('click', () => execute('Подключение к быстрой локации...', 'VPN подключён', () => api('vpn.connect.fastest'), async (status) => { renderStatus(status); renderLocations(); }, syncAfterFailedConnect));
-el.btnDisconnect.addEventListener('click', () => execute('Отключение VPN...', 'VPN отключён', () => api('vpn.disconnect'), async (status) => { renderStatus(status); renderLocations(); }));
+el.btnConnectLast.addEventListener('click', () => { state.statusEpoch += 1; execute('Подключение к последней локации...', 'VPN подключён', () => api('vpn.connect.last'), async (status) => { renderStatus(status); renderLocations(); }, syncAfterFailedConnect, { fastComplete:true }); });
+el.btnFastest.addEventListener('click', () => { state.statusEpoch += 1; execute('Подключение к быстрой локации...', 'VPN подключён', () => api('vpn.connect.fastest'), async (status) => { renderStatus(status); renderLocations(); }, syncAfterFailedConnect, { fastComplete:true }); });
+el.btnDisconnect.addEventListener('click', () => { state.statusEpoch += 1; execute('Отключение VPN...', 'VPN отключён', () => api('vpn.disconnect'), async (status) => { renderStatus(status); renderLocations(); }, null, { fastComplete:true }); });
 function setMode(mode) {
+  state.modeEpoch += 1;
   const label = modeLabel(mode);
   return execute(`Переключение режима на ${label}...`, `Режим переключён: ${label}`, () => api('exclusions.mode.set', { mode }), async (result) => {
     renderMode(result);
     return result.outcome === 'already_selected' ? `${label} уже выбран` : undefined;
-  });
+  }, null, { fastComplete:true });
 }
 el.btnModeGeneral.addEventListener('click', () => setMode('general'));
 el.btnModeSelective.addEventListener('click', () => setMode('selective'));
@@ -670,27 +747,32 @@ el.btnDownloadActivity.addEventListener('click', async () => {
 });
 el.btnClearActivity.addEventListener('click', () => {
   if (!window.confirm('Удалить историю на странице? Подробный файловый журнал CLI сохранится. Это действие нельзя отменить.')) return;
-  execute('Очистка журнала...', 'Журнал очищен', () => api('activity.clear'), async () => { state.recentActions = []; state.activityOffset = 0; state.activityHasMore = false; renderRecentActions(); updateActivityLoadMore(); });
+  execute('Очистка журнала...', 'Журнал очищен', () => api('activity.clear'), async () => { state.journalEntries = []; state.previewEvents = []; state.previewLoaded = true; state.previewError = false; state.previewRequestId += 1; state.activityOffset = 0; state.activityHasMore = false; renderRecentActions(); renderRecentPreview(); updateActivityLoadMore(); });
 });
 el.locationsBody.addEventListener('click', (event) => {
   const favorite = event.target.closest('[data-favorite]'); const location = event.target.closest('[data-location]');
   if (favorite) { const key = favorite.dataset.favorite; const exists = state.favorites.has(key); const city = locationLabel(key.split('|').pop()); execute(exists ? `Удаление ${city} из избранного...` : `Добавление ${city} в избранное...`, exists ? `Удалено из избранного: ${city}` : `Добавлено в избранное: ${city}`, () => api(exists ? 'favorites.remove' : 'favorites.add', { location_key:key }), async (data) => { state.favorites = new Set(data.favorites || []); renderLocations(); }); }
-  if (location) { const city = locationLabel(location.dataset.location.split('|').pop()); execute(`Подключение к ${city}...`, `Подключено к ${city}`, () => api('vpn.connect.location', { location_key:location.dataset.location }), async (data) => { renderStatus(data.status); if (Array.isArray(data.locations)) { state.locations = data.locations; renderLocations(); } else renderLocationSelection(); }, syncAfterFailedConnect); }
+  if (location) { state.statusEpoch += 1; const city = locationLabel(location.dataset.location.split('|').pop()); execute(`Подключение к ${city}...`, `Подключено к ${city}`, () => api('vpn.connect.location', { location_key:location.dataset.location }), async (data) => { renderStatus(data.status); if (Array.isArray(data.locations)) { state.locationsEpoch += 1; state.locations = data.locations; renderLocations(); } else renderLocationSelection(); }, syncAfterFailedConnect, { fastComplete:true }); }
 });
 
-renderRecentActions(); updateClearFilterButton(); applyTheme(document.documentElement.dataset.theme); setAppearanceControlsDisabled(true); setAuthRequired(false);
+renderRecentActions(); renderRecentPreview(); updateClearFilterButton(); applyTheme(document.documentElement.dataset.theme); setAppearanceControlsDisabled(true); setAuthRequired(false);
 let renderedDay = localDay();
-async function syncJournalDate() { const today = localDay(); if (today === renderedDay) return; renderedDay = today; await refreshActivityDays(today); await refreshActivity(today); }
+async function syncJournalDate() { const today = localDay(); if (today === renderedDay) return; renderedDay = today; await refreshVisibleActivity(); }
 function scheduleMidnightSync() { const now = new Date(); const next = new Date(now); next.setHours(24, 0, 1, 0); window.setTimeout(async () => { await syncJournalDate().catch(() => {}); scheduleMidnightSync(); }, next - now); }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) syncJournalDate().catch(() => {}); });
+refreshRecentPreview().catch((error) => showToast(error.message, 'error-toast', 3200));
 (async () => {
-  try { const appearance = await api('appearance.get'); applyAppearance(appearance.settings); state.appearanceReady = true; setAppearanceControlsDisabled(false); }
-  catch (error) { showToast(error.message, 'error-toast', 3200); }
-  const core = await Promise.allSettled([refreshInitialCore()]);
-  const failedCore = core.find((result) => result.status === 'rejected');
-  try { await refreshActivityDays(); await refreshActivity(); }
-  catch (error) { showToast(error.message, 'error-toast', 3200); }
+  let snapshot;
+  try { snapshot = await api('panel.snapshot.get'); loadSnapshot(snapshot); }
+  catch (error) {
+    showToast(error.message, 'error-toast', 3200);
+    try { const appearance = await api('appearance.get'); applyAppearance(appearance.settings); state.appearanceReady = true; setAppearanceControlsDisabled(false); } catch { /* Existing error is already visible. */ }
+    api('favorites.list').then((data) => { state.favorites = new Set(data.favorites || []); renderLocations(); }).catch(() => {});
+  }
+  refreshInitialStatus();
+  refreshInitialCachedData('exclusions.mode.get', 'modeEpoch', renderMode);
+  refreshInitialCachedData('locations.list', 'locationsEpoch', (data) => { state.locations = Array.isArray(data.locations) ? data.locations : []; renderLocations(); });
+  refreshExclusions().catch((error) => showToast(error.message, 'error-toast', 3200));
   scheduleMidnightSync();
-  await pollCliUpdate();
-  if (failedCore) showToast(failedCore.reason.message, 'error-toast', 4200);
+  pollCliUpdate();
 })();

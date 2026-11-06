@@ -24,6 +24,7 @@ export PANEL_V2_STATE_DIR="$TEST_ROOT/state"
 export PANEL_V2_URL_HELPER="$URL_HELPER"
 export PANEL_V2_CLI_OUTPUT_HELPER="$SCRIPT_DIR/../panel/backend/cli-output.sh"
 export PANEL_V2_RECOVERY_COMMON="$SCRIPT_DIR/../panel/backend/vpn-recovery-common.sh"
+export PANEL_V2_SNAPSHOT_COMMON="$SCRIPT_DIR/../panel/backend/snapshot-refresh-common.sh"
 export PANEL_V2_EXCLUSIONS_WORKER="$TEST_ROOT/missing-worker"
 export ADGUARD_VPN_CLI="$TEST_ROOT/bin/adguardvpn-cli"
 
@@ -76,6 +77,35 @@ grep -F '"job_id":"test-update"' "$full_download" >/dev/null
 grep -F '"stdout":"complete output"' "$full_download" >/dev/null
 grep -F '{not valid json' "$full_download" >/dev/null
 
+: > "$journal"
+for number in $(seq 1 4); do
+  jq -cn --arg label "event-$number" --argjson timestamp_ms "$number" '{kind:"event",event:"fixture",label:$label,result:"success",timestamp_ms:$timestamp_ms}' >> "$journal"
+  for technical in $(seq 1 20); do
+    jq -cn --argjson timestamp_ms "$((number * 100 + technical))" '{kind:"cli",action:"vpn.status.get",timestamp_ms:$timestamp_ms}' >> "$journal"
+  done
+done
+printf '%s\n' '{not valid json' >> "$journal"
+before_recent="$(wc -l < "$journal")"
+for refresh in $(seq 1 5); do
+  recent="$(request '{"action":"activity.recent"}')"
+  printf '%s' "$recent" | jq -e '.ok == true and (.data.entries | length == 3) and [.data.entries[].label] == ["event-2","event-3","event-4"]' >/dev/null
+done
+[ "$(wc -l < "$journal")" -eq "$before_recent" ]
+for technical in $(seq 1 40); do
+  jq -cn --argjson timestamp_ms "$((500 + technical))" '{kind:"cli",action:"vpn.status.get",timestamp_ms:$timestamp_ms}' >> "$journal"
+done
+recent="$(request '{"action":"activity.recent"}')"
+printf '%s' "$recent" | jq -e '.ok == true and [.data.entries[].label] == ["event-2","event-3","event-4"]' >/dev/null
+page="$(request '{"action":"activity.list"}')"
+printf '%s' "$page" | jq -e '.ok == true and (.data.entries | length == 10) and all(.data.entries[]; .kind == "cli")' >/dev/null
+body='{"action":"journal.download"}'
+CONTENT_LENGTH="${#body}" REQUEST_METHOD=POST "$API" <<EOF > "$full_download"
+$body
+EOF
+grep -F '"label":"event-4"' "$full_download" >/dev/null
+grep -F '"timestamp_ms":540' "$full_download" >/dev/null
+grep -F '{not valid json' "$full_download" >/dev/null
+
 rm -f "$journal"
 days="$(request '{"action":"activity.days"}')"
 printf '%s' "$days" | jq -e --arg today "$today" '.data.days | index($today) != null' >/dev/null
@@ -83,5 +113,7 @@ rm -f "$cli_journal"
 
 empty="$(request '{"action":"activity.list","offset":0}')"
 printf '%s' "$empty" | jq -e '.ok == true and .data.entries == [] and .data.next_offset == 0 and .data.has_more == false' >/dev/null
+empty_recent="$(request '{"action":"activity.recent"}')"
+printf '%s' "$empty_recent" | jq -e '.ok == true and .data.entries == []' >/dev/null
 
 printf 'activity pagination fixtures: OK\n'
