@@ -1,0 +1,5 @@
+# exact physical lines; wildcard and plain entry are independent
+example.com
+*.example.com
+192.0.2.10
+
