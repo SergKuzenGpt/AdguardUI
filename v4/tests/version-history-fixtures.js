@@ -38,6 +38,10 @@ const markup = context.versionHistoryMarkup(history);
 assert.match(markup, new RegExp('Текущая версия: v' + escapedVersion));
 assert.match(markup, /v1 — первая версия панели/);
 assert.match(markup, /История изменений/);
+assert.equal(markup.split('v' + version + '<').length - 1, 1);
+assert.ok(markup.includes('<h3>v' + history.releases[1].version + '<time'));
+assert.ok(markup.includes('datetime="2026-08-19">19.08.2026</time>'));
+assert.equal(markup.split(history.releases[0].summary).length - 1, 1);
 assert.match(markup, /Начало проекта/);
 assert.match(markup, /Вход через браузер показывает время ожидания/);
 

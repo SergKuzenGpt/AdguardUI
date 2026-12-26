@@ -1,5 +1,5 @@
 const API_URL = '/cgi-bin/vpn.cgi';
-const PANEL_VERSION = '4.1.1';
+const PANEL_VERSION = '4.1.2';
 const q = (id) => document.getElementById(id);
 
 const countryTranslations = { Ukraine:'Украина', Lithuania:'Литва', Moldova:'Молдова', Estonia:'Эстония', Poland:'Польша', Sweden:'Швеция', Romania:'Румыния', Czechia:'Чехия', Denmark:'Дания', Austria:'Австрия', Latvia:'Латвия', Russia:'Россия', Slovakia:'Словакия', Bulgaria:'Болгария', Croatia:'Хорватия', Germany:'Германия', Belgium:'Бельгия', Italy:'Италия', Switzerland:'Швейцария', 'United Kingdom':'Великобритания', France:'Франция', Netherlands:'Нидерланды', Finland:'Финляндия', Kazakhstan:'Казахстан', Spain:'Испания', Norway:'Норвегия', Luxembourg:'Люксембург', Ireland:'Ирландия', Serbia:'Сербия', Egypt:'Египет', Hungary:'Венгрия', Greece:'Греция', Turkey:'Турция', Portugal:'Португалия', Iceland:'Исландия', Cyprus:'Кипр', Israel:'Израиль', 'United States':'США', Canada:'Канада', Nepal:'Непал', Nigeria:'Нигерия', UAE:'ОАЭ', Mexico:'Мексика', China:'Китай', 'South Korea':'Южная Корея', Colombia:'Колумбия', Thailand:'Таиланд', Taiwan:'Тайвань', Singapore:'Сингапур', Vietnam:'Вьетнам', Cambodia:'Камбоджа', 'South Africa':'ЮАР', Philippines:'Филиппины', India:'Индия', Chile:'Чили', Brazil:'Бразилия', Indonesia:'Индонезия', Argentina:'Аргентина', Japan:'Япония', 'Hong Kong':'Гонконг', 'New Zealand':'Новая Зеландия', Peru:'Перу', Australia:'Австралия' };
@@ -127,9 +127,11 @@ function rawCliOutput(item) { return ['command:', item.command || '', `exit=${it
 function versionHistoryMarkup(history) {
   const releases = Array.isArray(history?.releases) ? history.releases : [];
   const prehistory = Array.isArray(history?.prehistory) ? history.prehistory : [];
-  const releaseItems = releases.map((entry) => `<li class="version-history-item"><h3>v${escapeHtml(entry.version)}<time datetime="${escapeHtml(entry.date)}">${escapeHtml(entry.date)}</time></h3><p>${escapeHtml(entry.summary)}</p></li>`).join('');
-  const prehistoryItems = prehistory.map((entry) => `<li class="version-history-item"><h3>${escapeHtml(entry.title)}<time datetime="${escapeHtml(entry.date)}">${escapeHtml(entry.date)}</time></h3><p>${escapeHtml(entry.summary)}</p></li>`).join('');
-  return `<section class="version-current"><strong>Текущая версия: v${escapeHtml(history?.current_version || PANEL_VERSION)}</strong><span>${escapeHtml(releases[0]?.summary || 'История релизов панели.')}</span></section><p class="version-history-label">История изменений</p><ul class="version-history-list">${releaseItems}</ul><p class="version-history-label">Начало проекта</p><ul class="version-history-list">${prehistoryItems}</ul>`;
+  const current = releases.find(entry => entry.version === PANEL_VERSION);
+  const displayDate = date => String(date).split('-').reverse().join('.');
+  const releaseItems = releases.filter(entry => entry.version !== PANEL_VERSION).map((entry) => `<li class="version-history-item"><h3>v${escapeHtml(entry.version)}<time datetime="${escapeHtml(entry.date)}">${escapeHtml(displayDate(entry.date))}</time></h3><p>${escapeHtml(entry.summary)}</p></li>`).join('');
+  const prehistoryItems = prehistory.map((entry) => `<li class="version-history-item"><h3>${escapeHtml(entry.title)}<time datetime="${escapeHtml(entry.date)}">${escapeHtml(displayDate(entry.date))}</time></h3><p>${escapeHtml(entry.summary)}</p></li>`).join('');
+  return `<section class="version-current"><strong>Текущая версия: v${escapeHtml(history?.current_version || PANEL_VERSION)}</strong><span>${escapeHtml(current?.summary || 'История релизов панели.')}</span></section><p class="version-history-label">История изменений</p><ul class="version-history-list">${releaseItems}</ul><p class="version-history-label">Начало проекта</p><ul class="version-history-list">${prehistoryItems}</ul>`;
 }
 function renderVersionHistoryFallback() {
   el.versionHistory.innerHTML = `<section class="version-current"><strong>Текущая версия: v${PANEL_VERSION}</strong><span>История версий временно недоступна; работа панели не затронута.</span></section><p class="version-history-error">Не удалось загрузить файл истории версий.</p>`;
@@ -830,10 +832,12 @@ function setupPanelUpdates() {
       const available = latest && latest.localeCompare(PANEL_VERSION, 'en', {numeric:true}) > 0;
       el.btnVersionHistory.classList.toggle('has-update', !!available);
       el.btnVersionHistory.title = available ? 'Доступна версия ' + latest : 'Версия и история изменений';
-      title.textContent = available ? 'Доступна версия ' + latest : 'Панель ' + PANEL_VERSION;
+      title.textContent = available ? 'Доступна версия ' + latest : 'Обновление панели';
       q('panelUpdateNotes').textContent = available ? data.release.notes : '';
       message.textContent = messages[data.status] || (data.checked
-        ? (available ? 'Проверено ' : 'Новых версий нет. Проверено ') + new Date(data.checked * 1000).toLocaleString()
+        ? (available ? 'Проверено ' : 'Новых версий нет. Проверено ') + new Date(data.checked * 1000).toLocaleString('ru-RU', {
+            day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false
+          })
         : 'Ожидается первая проверка.');
       install.hidden = !available;
       install.dataset.version = latest || '';
