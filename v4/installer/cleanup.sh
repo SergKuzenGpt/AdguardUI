@@ -27,20 +27,30 @@
     rc=$?
     trap - EXIT HUP INT TERM
     set +e
+    restored=yes
     if { [ "$moved" = yes ] || [ "$committed" = yes ]; } && [ -L "$legacy" ] && [ "$(readlink "$legacy")" = "$current" ]; then
       rm -f "$legacy" || rc=8
     fi
     if [ "$committed" = no ]; then
       if [ -n "${PANEL_ROLLBACK:-}" ] && [ -f "$PANEL_ROLLBACK/publishing" ]; then
         if [ -s "$PANEL_ROLLBACK/panel.tgz" ]; then
-          tar -xzf "$PANEL_ROLLBACK/panel.tgz" -C / || echo 'ERROR: file rollback failed' >&2
+          tar -xzf "$PANEL_ROLLBACK/panel.tgz" -C / || { restored=no; echo 'ERROR: file rollback failed' >&2; }
         fi
         while IFS= read -r added; do
-          [ ! -f "$added" ] || rm -f "$added"
+          [ ! -f "$added" ] || rm -f "$added" || restored=no
         done < "$PANEL_ROLLBACK/added"
       fi
       if [ "$moved" = yes ] && [ ! -e "$legacy" ] && [ ! -L "$legacy" ]; then
         mv "$current" "$legacy" || echo 'ERROR: state rollback failed' >&2
+      fi
+    fi
+    if [ "$committed" = no ] && [ -n "${PANEL_ROLLBACK:-}" ]; then
+      if [ "$restored" = yes ]; then
+        rm -f "$PANEL_ROLLBACK/verifier.gz" "$PANEL_ROLLBACK/panel.tgz" "$PANEL_ROLLBACK/added" "$PANEL_ROLLBACK/publishing"
+        rmdir "$PANEL_ROLLBACK" 2>/dev/null || true
+      else
+        echo "ERROR: incomplete rollback, retained $PANEL_ROLLBACK" >&2
+        rc=8
       fi
     fi
     if [ "$old_locked" = yes ]; then rmdir "$old_gate" 2>/dev/null || true; fi
@@ -56,10 +66,11 @@
   if [ "$alias_left" = yes ]; then
     [ "$(readlink "$legacy")" = "$current" ] || exit 8
   fi
-  if [ -d "$state/cli-update.lock" ] || [ -d "$state/exclusions/lock" ]; then
+  if [ -d "$state/self-update/lock" ] || [ -f "$state/self-update/pending" ] || [ -d "$state/cli-update.lock" ] || [ -d "$state/exclusions/lock" ]; then
     echo 'ERROR: update or list lock present. Cleanup cancelled.' >&2
     exit 8
   fi
+  # BEGIN historical cleanup
   removed=0
   discard() {
     [ -f "$1" ] && [ ! -L "$1" ] || return 0
@@ -102,6 +113,27 @@
     done
     rmdir "$day" 2>/dev/null || true
   done
+  # Only the selected profile, never follow a link through a parent.
+  if [ -n "${CLI_HOME:-}" ]; then
+    logs="$CLI_HOME/.local/share/adguardvpn-cli"
+    if [ -d "$logs" ] && [ "$(cd "$logs" && pwd -P)" = "$logs" ]; then
+      for file in "$logs"/app.log.* "$logs"/tunnel.log.*; do
+        case "${file##*.}" in ''|*[!0-9]*) continue;; esac
+        discard "$file"
+      done
+    fi
+  fi
+  # Retain the newest scheduler snapshot of each type until the next install.
+  for prefix in crontab-root S20adguard-vpn-panel-crond; do
+    last=''
+    for file in "$current-backups/$prefix"-*; do
+      [ -f "$file" ] && [ ! -L "$file" ] || continue
+      printf '%s\n' "${file##*/}" | grep -Eq "^$prefix-[0-9]{8}-[0-9]{6}-[0-9]+$" || continue
+      [ -z "$last" ] || discard "$last"
+      last=$file
+    done
+  done
+  # END historical cleanup
   echo "Installer cleanup: removed $removed files. Space after (KiB)"
   df -k /opt
   df -k /opt | awk 'END {exit !(NF >= 5 && $(NF-2) ~ /^[0-9]+$/ && $(NF-2) > 0)}' ||

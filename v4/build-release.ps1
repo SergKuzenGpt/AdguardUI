@@ -26,6 +26,8 @@ $stream = [IO.File]::Create($zipPath)
 try {
   $archive = [IO.Compression.ZipArchive]::new($stream,[IO.Compression.ZipArchiveMode]::Create)
   try {
+    $probe = Join-Path $PSScriptRoot '../diagnostics/update-resources-readonly.sh'
+    [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$probe,'diagnostics/update-resources-readonly.sh') | Out-Null
     $parts = @('install-panel-v4.cmd','install-panel-v4.ps1','router-shell.ps1','VERSION','release-public.pem',
       'verifier/LICENSE','README.md','CHANGELOG.md','RELEASING.md','ROADMAP.md')
     foreach ($folder in 'installer','diagnostics','panel','verifier/bin') {

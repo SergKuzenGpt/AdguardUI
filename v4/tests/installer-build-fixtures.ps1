@@ -32,6 +32,16 @@ $bash = Get-Command bash -ErrorAction SilentlyContinue
 $bashPath = if ($bash -and $bash.Source -notmatch '\\WindowsApps\\bash\.exe$') { $bash.Source } elseif (Test-Path -LiteralPath 'C:\Program Files\Git\bin\bash.exe') { 'C:\Program Files\Git\bin\bash.exe' } else { $null }
 if (-not $bashPath) { throw 'bash is required to validate generated shell syntax.' }
 . (Join-Path $root 'router-shell.ps1')
+foreach ($case in @('mips f0VMRgEC mips','aarch64 f0VMRgEB arm','aarch64 f0VMRgIB arm64','x86_64 f0VMRgIB amd64')) {
+  $machine,$header,$arch = $case.Split(' ')
+  if ((Set-PanelVerifierPayload '__PANEL_ARCH__' $machine $header) -cne $arch) { throw "Wrong verifier for $case" }
+}
+foreach ($case in @('mips f0VMRgIB','armv7l f0VMRgEC','x86_64 f0VMRgEB')) {
+  $machine,$header = $case.Split(' ')
+  $rejected=$false
+  try { Set-PanelVerifierPayload '__PANEL_ARCH__' $machine $header | Out-Null } catch { $rejected=$true }
+  if (!$rejected) { throw "Expected incompatible ELF rejection for $case" }
+}
 $expanded = Set-PanelVerifierPayload $script:capturedRemote 'mips' 'f0VMRgEB'
 if (!$expanded.Contains('export PANEL_ARCH=mipsle') -or $expanded.Contains('__PANEL_VERIFY_GZ__')) { throw 'MIPS little-endian payload missing' }
 $encodedVerifier = ($expanded.Split([string[]]@("<<'PANEL_BINARY'`n"),[StringSplitOptions]::None)[1] -split "`nPANEL_BINARY`n")[0]

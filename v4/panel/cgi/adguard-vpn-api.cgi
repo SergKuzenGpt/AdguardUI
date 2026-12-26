@@ -924,6 +924,14 @@ reap_update_lock() (
         activity_entry="$(jq -cn --arg kind event --arg event cli.update --arg job_id "$job_id" --arg phase interrupted --arg label 'Обновление CLI прервано' --arg result error --arg log_file "$update_log_file" --argjson timestamp_ms "$(now_ms)" '{kind:$kind,event:$event,job_id:$job_id,phase:$phase,label:$label,result:$result,log_file:$log_file,timestamp_ms:$timestamp_ms}' 2>/dev/null)" || activity_entry=''
         [ -z "$activity_entry" ] || { printf '%s\n' "$activity_entry" >> "$(activity_file_for_day "$(date +%F)")"; chmod 600 "$(activity_file_for_day "$(date +%F)")"; }
       fi
+      # Recover only a dead worker with a durable pending transaction.
+      cli_path=$(readlink -f "${CLI:-/opt/bin/adguardvpn-cli}" 2>/dev/null)
+      if [ -n "$job_id" ] && [ -n "$cli_path" ] && [ -f "$cli_path.panel-recovery/pending" ] &&
+         [ -x "$UPDATE_WORKER" ] && [ ! -d "$EXCLUSIONS_DIR/lock" ]; then
+        date +%s > "$UPDATE_LOCK_DIR/created" && rm -f "$UPDATE_LOCK_DIR/pid" || exit 0
+        "$UPDATE_WORKER" recover "$job_id" </dev/null >/dev/null 2>&1 &
+        exit 0
+      fi
       rm -f "$UPDATE_LOCK_DIR/job_id" "$UPDATE_LOCK_DIR/pid" "$UPDATE_LOCK_DIR/created" 2>/dev/null || true
       rmdir "$UPDATE_LOCK_DIR" 2>/dev/null || true
     fi

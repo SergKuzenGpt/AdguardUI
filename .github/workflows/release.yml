@@ -47,6 +47,10 @@ jobs:
         run: |
           set -eu
           pwsh -File v4/build-release.ps1 -Tag "$RELEASE_TAG" -OutputDirectory dist
+          sh v4/tests/cleanup-fixtures.sh
+          sh v4/tests/resource-archive-fixtures.sh
+          sh v4/tests/cli-transaction-fixtures.sh
+          sh v4/tests/update-status-fixtures.sh
           sh v4/tests/panel-update-fixtures.sh dist/panel.json
       - name: Sign and verify
         env:

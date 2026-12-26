@@ -91,8 +91,9 @@ $remote.Add("CRON_BLOCK_END='# END adguard-vpn-panel-exclusions'")
 $remote.Add("CRON_JOB='* * * * * /opt/share/www/cgi-bin/exclusions-sync.sh scheduled >/dev/null 2>&1 # adguard-vpn-panel-exclusions'")
 $remote.Add("RECOVERY_CRON_JOB='* * * * * /opt/share/www/cgi-bin/vpn-recovery.sh scheduled >/dev/null 2>&1 # adguard-vpn-panel-recovery'")
 $remote.Add("SNAPSHOT_CRON_JOB='* * * * * /opt/share/www/cgi-bin/snapshot-refresh.sh scheduled >/dev/null 2>&1 # adguard-vpn-panel-snapshot'")
-$remote.Add('cleanup() { rm -rf "$STAGE"; }')
-$remote.Add('trap cleanup EXIT HUP INT TERM')
+$remote.Add('cleanup() { if [ -n "${pending_file:-}" ]; then rm -f "$pending_file"; fi; rm -rf "$STAGE"; }')
+$remote.Add('trap cleanup EXIT')
+$remote.Add("trap 'exit 8' HUP INT TERM")
 $remote.Add('command -v jq >/dev/null 2>&1')
 $remote.Add('command -v timeout >/dev/null 2>&1')
 $remote.Add('command -v curl >/dev/null 2>&1')
@@ -144,6 +145,10 @@ foreach ($item in $sourceFiles.GetEnumerator()) {
       $keyPath = Join-Path $root 'release-public.pem'
       $key = if (Test-Path -LiteralPath $keyPath) { [Convert]::ToBase64String([IO.File]::ReadAllBytes($keyPath)) } else { '' }
       if (!$key) { throw 'Missing release-public.pem' }
+      $clean = [IO.File]::ReadAllText((Join-Path $root 'installer/cleanup.sh')).Replace("`r",'')
+      $fragment = [regex]::Match($clean,'(?s)# BEGIN historical cleanup.*?# END historical cleanup')
+      if (!$fragment.Success) { throw 'Missing historical cleanup section' }
+      $text = $text.Replace('# __PANEL_CLEANUP__',$fragment.Value)
       $text = $text.Replace('__PUBLIC_KEY__',$key).Replace('__BIND__',$bind).Replace('__LAYOUT__',($layout -join "`n"))
     }
     $bytes = [Text.UTF8Encoding]::new($false).GetBytes($text)
@@ -199,8 +204,11 @@ $remote.Add('if [ "$#" -gt 0 ]; then tar -czf "$PANEL_ROLLBACK/panel.tgz" "$@"; 
 $remote.Add('mkdir -p "$WEB_DIR/assets" "$(dirname "$CGI_FILE")" "$(dirname "$VERIFY_FILE")"')
 $remote.Add(': > "$PANEL_ROLLBACK/publishing"')
 foreach ($item in $installFiles.GetEnumerator()) {
-  $remote.Add('cp "$STAGE/' + $item.Key + '" "' + $item.Value.Target + '"')
-  $remote.Add('chmod ' + $item.Value.Mode + ' "' + $item.Value.Target + '"')
+  $remote.Add('pending_file="$(mktemp "' + $item.Value.Target + '.XXXXXX")"')
+  $remote.Add('cp "$STAGE/' + $item.Key + '" "$pending_file"')
+  $remote.Add('chmod ' + $item.Value.Mode + ' "$pending_file"')
+  $remote.Add('cmp -s "$STAGE/' + $item.Key + '" "$pending_file" && mv -f "$pending_file" "' + $item.Value.Target + '" || exit 8')
+  $remote.Add('pending_file=')
   $remote.Add('cmp -s "$STAGE/' + $item.Key + '" "' + $item.Value.Target + '" || { echo "ERROR: installed file differs from staged source: ' + $item.Key + '" >&2; exit 8; }')
 }
 $remote.Add('chmod 755 "$WEB_DIR"')

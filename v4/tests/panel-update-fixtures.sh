@@ -8,7 +8,8 @@ if grep -Eq '(test|match|capture|sub|gsub|scan|splits)[[:space:]]*\(' "$worker";
 fi
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
-cp "$worker" "$root/template"
+sed -n '/# BEGIN historical cleanup/,/# END historical cleanup/p' "$(dirname "$0")/../installer/cleanup.sh" > "$root/clean"
+sed "/# __PANEL_CLEANUP__/r $root/clean" "$worker" > "$root/template"
 cp "$1" "$root/package"
 cp "$(dirname "$1")/verify-amd64.gz" "$root/verify.gz"
 cd "$root"
@@ -30,7 +31,7 @@ ver=$(jq -r .version package)
 jq --arg dir "$root" -r '.layout[] | split("/opt/") | join($dir+"/opt/")' package > local-layout
 jq -n --arg ver "$ver" '{tag_name:("v"+$ver),body:"test",draft:false,prerelease:false,assets:[{name:"panel.json"},{name:"panel.sig"}]}' > latest
 sed -e 's/^PATH=.*/PATH=$PATH/' -e "s|/opt/share/|$root/opt/share/|g;s|/opt/var/|$root/opt/var/|g" -e "s|/tmp/adguard|$root/adguard|g" \
-    -e "s|__PUBLIC_KEY__|$key|" -e 's/__BIND__/192.0.2.1/' template |
+    -e 's|CLI_HOME=$home|CLI_HOME=$TEST_ROOT/profile|;s|df -k /opt|df -k .|g' -e "s|__PUBLIC_KEY__|$key|" -e 's/__BIND__/192.0.2.1/' template |
   awk '/^layout=/{print "layout=$(cat \"$TEST_ROOT/local-layout\")"; next}1' > update
 ! grep -q '^state=/opt' update || exit 1
 # Exercise the installed successor, with paths redirected to the sandbox.

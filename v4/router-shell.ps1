@@ -66,13 +66,30 @@ function Set-PanelVerifierPayload {
       elseif ($ElfHeader -ceq 'f0VMRgEC') { 'mips' }
       else { throw 'Cannot determine MIPS byte order from Entware BusyBox.' }
     }
-    '^(arm64|aarch64)$' { 'arm64' }
-    '^armv[5-8].*l$' { 'arm' }
-    '^x86_64$' { 'amd64' }
+    '^(arm64|aarch64)$' { if ($ElfHeader -ceq 'f0VMRgEB') { 'arm' } elseif ($ElfHeader -ceq 'f0VMRgIB') { 'arm64' } else { throw 'Unsupported ARM ELF' } }
+    '^armv[5-8].*l$' { if ($ElfHeader -cne 'f0VMRgEB') { throw 'Unsupported ELF class or byte order' }; 'arm' }
+    '^x86_64$' { if ($ElfHeader -cne 'f0VMRgIB') { throw 'Unsupported ELF class or byte order' }; 'amd64' }
     default { throw "Unsupported machine: $Machine" }
   }
   $file = Join-Path $PSScriptRoot "verifier/bin/$arch.gz"
-  $data = [Convert]::ToBase64String([IO.File]::ReadAllBytes($file),[Base64FormattingOptions]::InsertLineBreaks).Replace("`r",'')
+  $bytes = [IO.File]::ReadAllBytes($file)
+  $stream = [IO.MemoryStream]::new($bytes)
+  $gzip = [IO.Compression.GZipStream]::new($stream,[IO.Compression.CompressionMode]::Decompress)
+  try {
+    $header = [byte[]]::new(20)
+    for ($i=0; $i -lt $header.Length; $i++) {
+      $byte = $gzip.ReadByte()
+      if ($byte -lt 0) { throw 'Truncated verifier header' }
+      $header[$i] = $byte
+    }
+    $machineId = if ($header[5] -eq 2) { 256*$header[18]+$header[19] } else { 256*$header[19]+$header[18] }
+    $expected = @{mipsle=8; mips=8; arm=40; arm64=183; amd64=62}
+    if ([Convert]::ToBase64String($header,0,6) -cne $ElfHeader -or $machineId -ne $expected[$arch]) {
+      throw "Incompatible verifier ELF for $arch"
+    }
+    $gzip.CopyTo([IO.Stream]::Null)
+  } finally { $gzip.Dispose(); $stream.Dispose() }
+  $data = [Convert]::ToBase64String($bytes,[Base64FormattingOptions]::InsertLineBreaks).Replace("`r",'')
   return $ScriptText.Replace('__PANEL_ARCH__',$arch).Replace('__PANEL_VERIFY_GZ__',$data)
 }
 

@@ -118,7 +118,7 @@ mkdir work
 current=$(version "$web")
 fetch() {
   curl -q -fsSL --proto '=https' --proto-redir '=https' --max-redirs 5 \
-    --connect-timeout 10 --max-time 60 --max-filesize "$2" -o "$3" "$1"
+    --connect-timeout 20 --retry 2 --retry-max-time 360 --max-time 180 --max-filesize "$2" -o "$3" "$1"
   [ "$(wc -c < "$3")" -le "$2" ]
 }
 if [ "$action" = tick ] || [ "$action" = check ]; then
@@ -145,7 +145,12 @@ if [ "$action" = tick ] || [ "$action" = check ]; then
 fi
 
 failure=space
-[ "$(df -Pk . | awk 'END {print $4}')" -ge 24576 ]
+# df already accounts for previous, work and any compressed files.
+space_for() {
+  failure=space
+  df -k "$1" | awk -v need="$2" 'END {exit !(NF>=5 && $(NF-2) ~ /^[0-9]+$/ && $(NF-2)>=need+256)}'
+}
+space_for . 0
 mkdir -p saved/cgi saved/backend saved/web saved/diagnostics
 if [ "$action" = install ]; then
   failure=invalid
@@ -171,6 +176,20 @@ if [ "$action" = install ]; then
   home=$(sed -n 's/^export HOME=//p' /opt/share/www/cgi-bin/vpn.cgi)
   case "$home" in /opt/root|/opt/home/?*) ;; *) exit 1 ;; esac
   case "$home" in *[!A-Za-z0-9_./-]*|*..*) exit 1 ;; esac
+  # Use the same allowlist as SSH, under the operation gate, before staging.
+  failure=busy
+  (
+    mkdir /tmp/adguard-vpn-panel.lock || exit 1
+    trap 'rmdir /tmp/adguard-vpn-panel.lock' EXIT
+    [ ! -d "$state/cli-update.lock" ] && [ ! -d "$state/exclusions/lock" ] || exit 1
+    current=$state
+    CLI_HOME=$home
+    for path in /opt/var "$state" "$state/cli-update-backups" "$state/cli-update-raw" /opt/var/adguard-vpn-panel-v1-backups /opt/var/adguard-vpn-panel-v2-backups "$current-backups"; do
+      [ ! -L "$path" ] || exit 1
+    done
+    # __PANEL_CLEANUP__
+  )
+  failure=invalid
   mkdir work/cgi work/backend work/web work/diagnostics
   expected=$(jq -er --arg a "$arch" '.verifiers[$a] | select(type == "string" and length == 64 and (explode | all((. >= 48 and . <= 57) or (. >= 97 and . <= 102))))' work/package)
   failure=network
@@ -197,6 +216,7 @@ if [ "$action" = install ]; then
     esac
     case "$name" in *.sh|*.cgi) sh -n "work/$name" ;; esac
   done < layout
+  rm -f work/package work/verify.gz work/data work/raw
   source=work
 else
   failure=invalid
@@ -213,6 +233,18 @@ grep -Fq 'panel-health' "$source/cgi/adguard-vpn-api.cgi"
 [ "$(sh "$source/backend/panel-tick.sh" probe)" = panel-tick-v1 ]
 grep -Fq 'saved/backend/panel-update.sh' "$source/backend/panel-tick.sh"
 grep -Fxq "host=$host" "$source/backend/panel-update.sh"
+# One rollback copy plus the largest atomic replacement and positive growth.
+saved_kb=0
+growth=0
+largest=0
+while read -r name mode path; do
+  old=$(( ($(wc -c < "$path")+1023)/1024 ))
+  new=$(( ($(wc -c < "$source/$name")+1023)/1024 ))
+  saved_kb=$((saved_kb+old+4))
+  if [ "$new" -gt "$old" ]; then growth=$((growth+new-old)); fi
+  if [ "$new" -gt "$largest" ]; then largest=$new; fi
+done < layout
+space_for . "$((saved_kb+growth+largest))"
 failure=busy
 [ ! -d "$state/cli-update.lock" ] && [ ! -d "$state/exclusions/lock" ] &&
   [ ! -d /tmp/adguard-vpn-panel.lock ] || exit 1

@@ -24,6 +24,12 @@ EOF
 printf '\n%s\n' 'if [ "${FAIL:-0}" = 1 ]; then exit 9; fi' 'committed=yes' >> "$work/test.sh"
 cd "$work"
 mkdir tmp opt opt/var
+export CLI_HOME="$(pwd -P)/profile"
+logs="$CLI_HOME/.local/share/adguardvpn-cli"
+mkdir -p "$logs" opt/var/adguard-vpn-panel-backups
+touch "$logs/app.log.1" "$logs/tunnel.log.2" "$logs/app.log" "$logs/app.log.1.keep"
+touch opt/var/adguard-vpn-panel-backups/crontab-root-20261226-210705-17207
+touch opt/var/adguard-vpn-panel-backups/crontab-root-20261227-210705-17208
 state=opt/var/adguard-vpn-panel-v2
 b=$state/cli-update-backups
 raw=$state/cli-update-raw/2026-12-24/123-45
@@ -56,7 +62,7 @@ test ! -f opt/added
 grep -q original opt/application
 grep -q 'user settings' "$state/settings.json"
 test -f outside/111-22/backup.stderr
-grep -q 'removed 8 files' second.log
+grep -q 'removed 11 files' second.log
 test ! -f "$archive"
 for file in "$archive.keep" "$raw/user.stdout" "$state/settings.json" "$state/favorites.json" opt/var/*-backups/personal.tgz opt/var/*-backups/crontab-root-*; do
   test -f "$file"
@@ -71,4 +77,8 @@ grep -q 'removed 1 files' fourth.log
 sh test.sh > fifth.log
 grep -q 'removed 0 files' fifth.log
 grep -q 'user settings' "$current/settings.json"
+test ! -e "$logs/app.log.1" && test ! -e "$logs/tunnel.log.2"
+test -f "$logs/app.log" && test -f "$logs/app.log.1.keep"
+test ! -e opt/var/adguard-vpn-panel-backups/crontab-root-20261226-210705-17207
+test -e opt/var/adguard-vpn-panel-backups/crontab-root-20261227-210705-17208
 echo 'Installer cleanup fixtures passed'
