@@ -8,7 +8,7 @@ if (-not (Test-Path -LiteralPath $cronTabHelperPath -PathType Leaf)) { throw "Mi
 $cronInitSource = [IO.File]::ReadAllText($cronInitPath).Replace("`r`n", "`n").Replace("`r", "`n")
 $cronTabHelperSource = [IO.File]::ReadAllText($cronTabHelperPath).Replace("`r`n", "`n").Replace("`r", "`n")
 $bash = Get-Command bash -ErrorAction SilentlyContinue
-$bashPath = if ($bash) { $bash.Source } elseif (Test-Path -LiteralPath 'C:\Program Files\Git\bin\bash.exe') { 'C:\Program Files\Git\bin\bash.exe' } else { $null }
+$bashPath = if ($bash -and $bash.Source -notmatch '\\WindowsApps\\bash\.exe$') { $bash.Source } elseif (Test-Path -LiteralPath 'C:\Program Files\Git\bin\bash.exe') { 'C:\Program Files\Git\bin\bash.exe' } else { $null }
 if ($bashPath) {
   $cronInitSource | & $bashPath -n -
   if ($LASTEXITCODE -ne 0) { throw 'Local scheduler init script syntax check failed.' }

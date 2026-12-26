@@ -9,6 +9,7 @@ export PANEL_V2_RECOVERY_DIR="$TMP/recovery"
 export PANEL_V2_LOCK_DIR="$TMP/operation.lock"
 export PANEL_V2_RECOVERY_COMMON="$ROOT/panel/backend/vpn-recovery-common.sh"
 export PANEL_V2_CLI_OUTPUT_HELPER="$ROOT/panel/backend/cli-output.sh"
+export PANEL_V2_SNAPSHOT_COMMON="$ROOT/panel/backend/snapshot-refresh-common.sh"
 export PANEL_V2_URL_HELPER="$ROOT/panel/backend/exclusions-url.sh"
 export ADGUARD_VPN_CLI="$TMP/bin/adguardvpn-cli"
 JQ_DIR="$(dirname "$(command -v jq)")"
@@ -84,7 +85,7 @@ reset_case() {
   : > "$TMP/calls"
   : > "$TMP/sleeps"
   : > "$TMP/collisions"
-  rm -f "$TMP/block-connect" "$TMP/release-connect" "$TMP/hold-retry" "$TMP/fail-disconnect" "$TMP/recover-after-failure"
+  rm -f "$TMP/block-connect" "$TMP/release-connect" "$TMP/hold-retry" "$TMP/fail-disconnect" "$TMP/recover-after-failure" "$TMP/state/vpn-status-recovery.json"
   printf disconnected > "$TMP/mode"
   printf '%s' "${1:-99}" > "$TMP/success-at"
 }
@@ -115,8 +116,10 @@ sh "$WORKER" scheduled
 [ "$(connect_count)" = 0 ]
 
 reset_case 1
+printf '%s\n' '{"schema_version":1,"attempt_count":2,"next_attempt_at":null,"last_attempt":{"at":1800000000,"result":"unconfirmed"},"stopped":true}' > "$TMP/state/vpn-status-recovery.json"
 request '{"action":"vpn.connect.last"}' | jq -e '.ok == true' >/dev/null
 [ "$(cat "$TMP/state/vpn-intent")" = active ]
+[ ! -e "$TMP/state/vpn-status-recovery.json" ]
 sh "$WORKER" scheduled
 [ "$(connect_count)" = 1 ]
 [ ! -s "$TMP/sleeps" ]
@@ -140,8 +143,10 @@ sh "$WORKER" scheduled
 [ "$(connect_count)" = 0 ]
 
 reset_case 99
+printf '%s\n' '{"schema_version":1,"attempt_count":2,"next_attempt_at":null,"last_attempt":{"at":1800000000,"result":"unconfirmed"},"stopped":true}' > "$TMP/state/vpn-status-recovery.json"
 request '{"action":"vpn.connect.fastest"}' | jq -e '.ok == false' >/dev/null
 [ "$(cat "$TMP/state/vpn-intent")" = suspended ]
+[ -e "$TMP/state/vpn-status-recovery.json" ]
 reset_case 1
 request '{"action":"vpn.connect.last"}' | jq -e '.ok == true' >/dev/null
 [ "$(cat "$TMP/state/vpn-intent")" = active ]

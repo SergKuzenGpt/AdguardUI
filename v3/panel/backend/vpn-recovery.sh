@@ -96,8 +96,12 @@ check_status() {
   STATUS_KIND=unknown
   STATUS_TEXT="$(timeout --signal=TERM --kill-after=2s 35 "$CLI" status 2>&1)"
   status_rc=$?
-  [ "$status_rc" -eq 0 ] || return 0
   printf '%s\n' "$STATUS_TEXT" | grep -qiE 'not logged in|please log in' && return 0
+  if [ "$status_rc" -eq 10 ] && printf '%s\n' "$STATUS_TEXT" | grep -Fxq 'VPN active, but status unavailable'; then
+    STATUS_KIND=status_unavailable
+    return 0
+  fi
+  [ "$status_rc" -eq 0 ] || return 0
   status_cleaned="$(printf '%s\n' "$STATUS_TEXT" | cli_payload)"
   if printf '%s\n' "$status_cleaned" | grep -q '^Connected to '; then STATUS_KIND=connected
   elif printf '%s\n' "$status_cleaned" | grep -qE '^VPN is disconnected|^Reconnecting to '; then STATUS_KIND=disconnected
@@ -121,6 +125,7 @@ sleep_cancelable() {
         release_operation_lock
         return 1
       fi
+      if [ "$STATUS_KIND" = status_unavailable ]; then release_operation_lock; return 1; fi
       release_operation_lock
     fi
   done
@@ -141,6 +146,7 @@ try_connect() {
           return 0
           ;;
         disconnected) break ;;
+        status_unavailable) release_operation_lock; return 2 ;;
       esac
       release_operation_lock
       sleep_cancelable 60 || return 2
@@ -180,6 +186,67 @@ try_connect() {
   return 1
 }
 
+status_recovery_read() {
+  if [ ! -e "$VPN_STATUS_RECOVERY_FILE" ]; then
+    STATUS_RECOVERY_JSON='{"schema_version":1,"attempt_count":0,"next_attempt_at":null,"last_attempt":null,"stopped":false}'
+    return 0
+  fi
+  STATUS_RECOVERY_JSON="$(jq -ce 'select(type == "object" and .schema_version == 1 and (.attempt_count == 0 or .attempt_count == 1 or .attempt_count == 2) and (.stopped | type == "boolean") and (.next_attempt_at == null or (.next_attempt_at | type == "number")) and (.last_attempt == null or ((.last_attempt | type == "object") and (.last_attempt.at | type == "number") and (.last_attempt.result | type == "string"))))' "$VPN_STATUS_RECOVERY_FILE" 2>/dev/null)" || return 1
+}
+status_recovery_save() {
+  status_recovery_tmp="$(mktemp "$STATE_DIR/.vpn-status-recovery.XXXXXX")" || return 1
+  if ! { printf '%s\n' "$STATUS_RECOVERY_JSON" > "$status_recovery_tmp" && chmod 600 "$status_recovery_tmp" && mv -f "$status_recovery_tmp" "$VPN_STATUS_RECOVERY_FILE"; }; then
+    rm -f "$status_recovery_tmp"
+    return 1
+  fi
+}
+status_recovery_reconcile() {
+  [ "$(printf '%s' "$STATUS_RECOVERY_JSON" | jq -r '.last_attempt.result // empty')" = pending ] || return 0
+  STATUS_RECOVERY_JSON="$(printf '%s' "$STATUS_RECOVERY_JSON" | jq -c '.last_attempt.result="interrupted" | if .attempt_count == 1 then .next_attempt_at=(.last_attempt.at + 720) else .stopped=true | .next_attempt_at=null end')" || return 1
+  status_recovery_save
+}
+status_recovery_begin() {
+  status_recovery_now="$(date +%s)"
+  STATUS_RECOVERY_JSON="$(printf '%s' "$STATUS_RECOVERY_JSON" | jq -c --argjson attempt "$1" --argjson at "$status_recovery_now" '.attempt_count=$attempt | .next_attempt_at=null | .last_attempt={at:$at,result:"pending"}')" || return 1
+  status_recovery_save
+}
+status_recovery_finish() {
+  status_recovery_now="$(date +%s)"
+  if [ "$STATUS_KIND" = connected ]; then
+    vpn_status_recovery_reset || return 1
+    record_event vpn.status_recovery.confirmed 'CLI подтвердил подключение после автоматической попытки' success "$1"
+    return 0
+  fi
+  if [ "$CONNECT_RC" -eq 0 ]; then status_recovery_result=unconfirmed; else status_recovery_result=command_failed; fi
+  STATUS_RECOVERY_JSON="$(printf '%s' "$STATUS_RECOVERY_JSON" | jq -c --arg result "$status_recovery_result" --arg cli_status "$STATUS_KIND" --argjson now "$status_recovery_now" '.last_attempt.result=$result | .last_attempt.cli_status=$cli_status | if .attempt_count == 1 then .next_attempt_at=($now + 600) else .stopped=true | .next_attempt_at=null end')" || return 1
+  status_recovery_save || return 1
+  if [ "$1" -eq 1 ]; then
+    record_event vpn.status_recovery.unconfirmed 'Статус не подтвердился; повтор не раньше чем через 10 минут' warning 1
+  else
+    record_event vpn.status_recovery.stopped 'Две попытки не подтвердили статус; ожидание ручного подключения' error 2
+  fi
+}
+status_recovery_connect_locked() {
+  status_recovery_attempt="$1"
+  cancelled && return 1
+  [ ! -d "$UPDATE_LOCK_DIR" ] || return 1
+  CONNECT_OUT="$(mktemp /tmp/adguard-vpn-recovery.out.XXXXXX)" || return 1
+  CONNECT_ERR="$(mktemp /tmp/adguard-vpn-recovery.err.XXXXXX)" || return 1
+  status_recovery_begin "$status_recovery_attempt" || { record_event vpn.status_recovery.storage_error 'Не удалось сохранить попытку подключения' error; return 1; }
+  cancelled && return 1
+  record_event vpn.status_recovery.attempt "Попытка восстановления при недоступном статусе $status_recovery_attempt из 2" warning "$status_recovery_attempt"
+  cancelled && return 1
+  timeout --signal=TERM --kill-after=2s 35 "$CLI" connect > "$CONNECT_OUT" 2> "$CONNECT_ERR"
+  CONNECT_RC=$?
+  record_connect_cli
+  rm -f "$CONNECT_OUT" "$CONNECT_ERR"
+  CONNECT_OUT='' CONNECT_ERR=''
+  cancelled && return 1
+  check_status
+  cancelled && return 1
+  status_recovery_finish "$status_recovery_attempt" || record_event vpn.status_recovery.storage_error 'Не удалось сохранить результат попытки' error
+}
+
 [ "${1:-}" = scheduled ] || exit 64
 [ -x "$CLI" ] && command -v jq >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1 || exit 1
 if [ "$(vpn_intent_read)" != active ]; then
@@ -193,7 +260,33 @@ fi
 claim_recovery || exit 0
 acquire_operation_lock || exit 0
 check_status
-if cancelled || [ "$STATUS_KIND" != disconnected ]; then release_operation_lock; exit 0; fi
+if cancelled; then release_operation_lock; exit 0; fi
+if [ "$STATUS_KIND" = connected ]; then
+  if status_recovery_read && [ "$(printf '%s' "$STATUS_RECOVERY_JSON" | jq -r '.attempt_count')" -eq 1 ]; then
+    vpn_status_recovery_reset || record_event vpn.status_recovery.storage_error 'Не удалось сбросить состояние восстановления' error
+  fi
+fi
+if [ "$STATUS_KIND" = status_unavailable ]; then
+  status_recovery_read && status_recovery_reconcile || { record_event vpn.status_recovery.storage_error 'Недоступно состояние восстановления; подключение пропущено' error; release_operation_lock; exit 0; }
+  [ "$(printf '%s' "$STATUS_RECOVERY_JSON" | jq -r '.stopped')" = false ] || { release_operation_lock; exit 0; }
+  status_recovery_count="$(printf '%s' "$STATUS_RECOVERY_JSON" | jq -r '.attempt_count')"
+  if [ "$status_recovery_count" -eq 0 ]; then
+    release_operation_lock
+    sleep_cancelable 10 || exit 0
+    acquire_operation_lock || exit 0
+    check_status
+    if cancelled || [ "$STATUS_KIND" != status_unavailable ]; then release_operation_lock; exit 0; fi
+    status_recovery_read || { release_operation_lock; exit 0; }
+    [ "$(printf '%s' "$STATUS_RECOVERY_JSON" | jq -r '.attempt_count')" -eq 0 ] || { release_operation_lock; exit 0; }
+    status_recovery_connect_locked 1
+  elif [ "$status_recovery_count" -eq 1 ]; then
+    status_recovery_next="$(printf '%s' "$STATUS_RECOVERY_JSON" | jq -r '.next_attempt_at // 0')"
+    if [ "$status_recovery_next" -gt 0 ] && [ "$(date +%s)" -ge "$status_recovery_next" ]; then status_recovery_connect_locked 2; fi
+  fi
+  release_operation_lock
+  exit 0
+fi
+if [ "$STATUS_KIND" != disconnected ]; then release_operation_lock; exit 0; fi
 record_event vpn.recovery.disconnected 'Обнаружен разрыв VPN' warning
 release_operation_lock
 try_connect 1 && exit 0

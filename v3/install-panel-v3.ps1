@@ -37,10 +37,12 @@ if [ -f /opt/share/www/cgi-bin/vpn.cgi ]; then
 fi
 case "$CLI_HOME" in /opt/root|/opt/home/?*) ;; *) echo 'ERROR: invalid CLI profile path.' >&2; exit 8 ;; esac
 case "$CLI_HOME" in *[!A-Za-z0-9_./-]*|*..*) echo 'ERROR: unsafe CLI profile path.' >&2; exit 8 ;; esac
+__INSTALL_CLEANUP__
 CLI_STATUS="$(HOME="$CLI_HOME" XDG_CONFIG_HOME="$CLI_HOME/.config" XDG_DATA_HOME="$CLI_HOME/.local/share" XDG_CACHE_HOME="$CLI_HOME/.cache" "$CLI_BIN" status 2>&1)" || { echo 'ERROR: CLI profile status failed.' >&2; exit 8; }
 if printf '%s\n' "$CLI_STATUS" | grep -qiE 'not logged in|please log in'; then echo 'ERROR: CLI profile is not logged in.' >&2; exit 8; fi
 '@
-$preflight = $preflight.Replace('__CLI_HOME__', $cliHome)
+$cleanup = [IO.File]::ReadAllText((Join-Path $root 'installer/cleanup.sh')).Replace("`r", '')
+$preflight = $preflight.Replace('__CLI_HOME__', $cliHome).Replace('__INSTALL_CLEANUP__', $cleanup)
 $remote = [string]::Join([char]10, @(
   '#!/opt/bin/sh',
   'set -eu',
@@ -48,6 +50,8 @@ $remote = [string]::Join([char]10, @(
   "/opt/bin/base64 -d <<'ADGUARD_V3_PREPARE' | /opt/bin/sh",
   (Encode-RemoteScript $prepare),
   'ADGUARD_V3_PREPARE',
+  'PANEL_ROLLBACK="$(mktemp -d /tmp/adguard-panel-rollback.XXXXXX)"',
+  'export PANEL_ROLLBACK',
   "/opt/bin/base64 -d <<'ADGUARD_V3_DEPLOY' | /opt/bin/sh",
   (Encode-RemoteScript $deploy),
   'ADGUARD_V3_DEPLOY',
@@ -56,6 +60,8 @@ $remote = [string]::Join([char]10, @(
   '/opt/etc/init.d/S20adguard-vpn-panel-crond status',
   ('curl -fsS --max-time 10 "http://' + $RouterHost + ':8088/vpn-panel/" | grep -F "AdGuard VPN Panel v' + $version + '" >/dev/null'),
   ('curl -fsS --max-time 10 "http://' + $RouterHost + ':8088/vpn-panel/version-history.json" | grep -F "\"current_version\": \"' + $version + '\"" >/dev/null'),
+  'rm -f "$PANEL_ROLLBACK/panel.tgz"',
+  'rmdir "$PANEL_ROLLBACK"',
   "echo '__ADGUARD_PANEL_V3_INSTALL_COMPLETE__'"
 ))
 Write-Host "Installing AdGuard VPN Panel v$version at $RouterHost through one SSH session..."

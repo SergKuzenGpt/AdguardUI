@@ -1,0 +1,106 @@
+#!/opt/bin/sh
+# Managed BusyBox crond service for AdGuard VPN Panel.
+
+BUSYBOX=/opt/bin/busybox
+CRON_DIR=/opt/var/spool/cron/crontabs
+
+managed_pids() {
+  for proc in /proc/[0-9]*; do
+    [ -r "$proc/cmdline" ] || continue
+    pid="${proc##*/}"
+    executable="$(readlink -f "$proc/exe" 2>/dev/null || true)"
+    [ "$executable" = "$BUSYBOX" ] || continue
+    command="$(tr '\000' ' ' < "$proc/cmdline" 2>/dev/null || true)"
+    case "$command" in
+      "crond -c $CRON_DIR"|"crond -c $CRON_DIR "*|"$BUSYBOX crond -c $CRON_DIR"|"$BUSYBOX crond -c $CRON_DIR "*)
+        printf '%s\n' "$pid"
+        ;;
+    esac
+  done
+}
+
+foreign_pids() {
+  managed=" $(managed_pids | tr '\n' ' ') "
+  for proc in /proc/[0-9]*; do
+    [ -r "$proc/cmdline" ] || continue
+    pid="${proc##*/}"
+    command="$(tr '\000' ' ' < "$proc/cmdline" 2>/dev/null || true)"
+    case "$command" in
+      crond|"crond "*|*/crond|*/crond\ *|"$BUSYBOX crond"|"$BUSYBOX crond "*) ;;
+      *) continue ;;
+    esac
+    case "$managed" in
+      *" $pid "*) ;;
+      *) printf '%s\n' "$pid" ;;
+    esac
+  done
+}
+
+assert_ready() {
+  [ -x "$BUSYBOX" ] || { echo "BusyBox is unavailable: $BUSYBOX" >&2; return 1; }
+  "$BUSYBOX" --list | grep -Fx crond >/dev/null || { echo 'BusyBox crond applet is unavailable' >&2; return 1; }
+  "$BUSYBOX" --list | grep -Fx crontab >/dev/null || { echo 'BusyBox crontab applet is unavailable' >&2; return 1; }
+}
+
+assert_no_foreign_crond() {
+  foreign="$(foreign_pids)"
+  [ -z "$foreign" ] || {
+    echo "Refusing to interfere with an unmanaged crond process: $foreign" >&2
+    return 1
+  }
+}
+
+start() {
+  assert_ready || return 1
+  mkdir -p "$CRON_DIR" || return 1
+  assert_no_foreign_crond || return 1
+  pids="$(managed_pids)"
+  if [ -n "$pids" ]; then
+    echo "Panel BusyBox crond is already running: $pids"
+    return 0
+  fi
+  "$BUSYBOX" crond -c "$CRON_DIR"
+  sleep 1
+  pids="$(managed_pids)"
+  [ -n "$pids" ] || { echo 'Panel BusyBox crond failed to start' >&2; return 1; }
+  echo "Panel BusyBox crond started: $pids"
+}
+
+stop() {
+  assert_no_foreign_crond || return 1
+  pids="$(managed_pids)"
+  [ -n "$pids" ] || { echo 'Panel BusyBox crond is already stopped'; return 0; }
+  for pid in $pids; do kill "$pid" 2>/dev/null || true; done
+  attempts=0
+  while [ "$attempts" -lt 5 ] && [ -n "$(managed_pids)" ]; do
+    sleep 1
+    attempts=$((attempts+1))
+  done
+  remaining="$(managed_pids)"
+  [ -z "$remaining" ] || { echo "Panel BusyBox crond did not stop: $remaining" >&2; return 1; }
+  echo 'Panel BusyBox crond stopped'
+}
+
+restart() {
+  assert_ready || return 1
+  assert_no_foreign_crond || return 1
+  stop && start
+}
+
+status() {
+  assert_ready || return 1
+  assert_no_foreign_crond || return 1
+  pids="$(managed_pids)"
+  [ -n "$pids" ] || { echo 'Panel BusyBox crond is stopped' >&2; return 1; }
+  count="$(printf '%s\n' "$pids" | awk 'NF {count++} END {print count+0}')"
+  [ "$count" -eq 1 ] || { echo "Expected one panel BusyBox crond, found $count: $pids" >&2; return 1; }
+  echo "Panel BusyBox crond is running: $pids"
+}
+
+case "${1:-}" in
+  start) start ;;
+  stop) stop ;;
+  restart) restart ;;
+  status) status ;;
+  *) echo "Usage: $0 {start|stop|restart|status}" >&2; exit 64 ;;
+esac

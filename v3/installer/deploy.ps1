@@ -28,7 +28,7 @@ foreach ($file in $sourceFiles.Values) {
 }
 
 $bash = Get-Command bash -ErrorAction SilentlyContinue
-$bashPath = if ($bash) { $bash.Source } elseif (Test-Path -LiteralPath 'C:\Program Files\Git\bin\bash.exe') { 'C:\Program Files\Git\bin\bash.exe' } else { $null }
+$bashPath = if ($bash -and $bash.Source -notmatch '\\WindowsApps\\bash\.exe$') { $bash.Source } elseif (Test-Path -LiteralPath 'C:\Program Files\Git\bin\bash.exe') { 'C:\Program Files\Git\bin\bash.exe' } else { $null }
 $cgiSource = [IO.File]::ReadAllText($sourceFiles['cgi/adguard-vpn-api-v2.cgi']).Replace("`r`n", "`n").Replace("`r", "`n")
 $workerSource = [IO.File]::ReadAllText($sourceFiles['backend/exclusions-sync.sh']).Replace("`r`n", "`n").Replace("`r", "`n")
 $urlHelperSource = [IO.File]::ReadAllText($sourceFiles['backend/exclusions-url.sh']).Replace("`r`n", "`n").Replace("`r", "`n")
@@ -64,7 +64,6 @@ $remote.Add('#!/opt/bin/sh')
 $remote.Add('set -eu')
 $remote.Add('PATH=/opt/bin:/opt/sbin:/bin:/sbin:/usr/bin:/usr/sbin')
 $remote.Add('STAGE="$(mktemp -d /tmp/adguard-vpn-panel-v2.XXXXXX)"')
-$remote.Add('BACKUP_DIR=/opt/var/adguard-vpn-panel-v2-backups')
 $remote.Add('WEB_DIR=/opt/share/www/vpn-panel')
 $remote.Add('CGI_FILE=/opt/share/www/cgi-bin/vpn.cgi')
 $remote.Add('WORKER_FILE=/opt/share/www/cgi-bin/exclusions-sync.sh')
@@ -163,11 +162,13 @@ foreach ($item in $installFiles.GetEnumerator()) {
   if ($item.Value.Mode -ne 644) { $remote.Add('[ -x "' + $item.Value.Target + '" ] || ALL_CURRENT=false') }
 }
 $remote.Add('if [ "$ALL_CURRENT" = true ]; then echo "Panel files are already current; skipping backup and publication."; echo "__ADGUARD_VPN_PANEL_V2_DEPLOY_COMPLETE__"; exit 0; fi')
-$remote.Add('mkdir -p "$BACKUP_DIR"')
-$remote.Add('STAMP="$(date +%Y%m%d-%H%M%S)"')
 $remote.Add('set --')
-$remote.Add('for path in "$WEB_DIR" "$CGI_FILE" "$WORKER_FILE" "$URL_HELPER_FILE" "$CLI_OUTPUT_HELPER_FILE" "$CLI_UPDATE_FILE" "$RECOVERY_FILE" "$RECOVERY_COMMON_FILE" "$SNAPSHOT_FILE" "$SNAPSHOT_COMMON_FILE" "$VERIFY_FILE" "$VPN_VERIFY_FILE"; do [ ! -e "$path" ] || set -- "$@" "$path"; done')
-$remote.Add('[ "$#" -eq 0 ] || tar -czf "$BACKUP_DIR/panel-v2-$STAMP.tgz" "$@"')
+foreach ($item in $installFiles.GetEnumerator()) {
+  $remote.Add('path="' + $item.Value.Target + '"')
+  $remote.Add('[ ! -L "$path" ] || { echo "ERROR: symlink at $path" >&2; exit 8; }')
+  $remote.Add('[ ! -f "$path" ] || set -- "$@" "$path"')
+}
+$remote.Add('if [ "$#" -gt 0 ]; then tar -czf "$PANEL_ROLLBACK/panel.tgz" "$@"; echo "Temporary rollback until verification: $PANEL_ROLLBACK/panel.tgz"; fi')
 $remote.Add('mkdir -p "$WEB_DIR/assets" "$(dirname "$CGI_FILE")" "$(dirname "$VERIFY_FILE")"')
 foreach ($item in $installFiles.GetEnumerator()) {
   $remote.Add('cp "$STAGE/' + $item.Key + '" "' + $item.Value.Target + '"')
@@ -175,7 +176,6 @@ foreach ($item in $installFiles.GetEnumerator()) {
   $remote.Add('cmp -s "$STAGE/' + $item.Key + '" "' + $item.Value.Target + '" || { echo "ERROR: installed file differs from staged source: ' + $item.Key + '" >&2; exit 8; }')
 }
 $remote.Add('chmod 755 "$WEB_DIR"')
-$remote.Add('ls -1t "$BACKUP_DIR"/panel-v2-*.tgz 2>/dev/null | sed -n "1p" || true')
 $remote.Add("echo '__ADGUARD_VPN_PANEL_V2_DEPLOY_COMPLETE__'")
 
 $remoteScript = $remote -join "`n"

@@ -906,19 +906,32 @@ update_status_data() {
       fi
       rm -f "$UPDATE_LOCK_DIR/job_id" "$UPDATE_LOCK_DIR/pid" "$UPDATE_LOCK_DIR/created" 2>/dev/null || true
       rmdir "$UPDATE_LOCK_DIR" 2>/dev/null || true
-      if [ -s "$UPDATE_STATUS_FILE" ]; then
-        temp="$(mktemp "$STATE_DIR/.cli-update-status.XXXXXX")"
-        jq -c 'if .result == "running" then .result="error" | .phase="interrupted" | .message="Обновление прервано; проверьте CLI и резервную копию" else . end' "$UPDATE_STATUS_FILE" > "$temp" && mv -f "$temp" "$UPDATE_STATUS_FILE"
-        rm -f "$temp"
-      fi
     fi
   fi
-  [ -s "$UPDATE_STATUS_FILE" ] && cat "$UPDATE_STATUS_FILE" || printf '%s\n' '{"result":"idle"}'
+  # Read first, then check ownership. Never overwrite a newer worker's status.
+  status_json="$(cat "$UPDATE_STATUS_FILE" 2>/dev/null)" || status_json=''
+  if [ -d "$UPDATE_LOCK_DIR" ]; then
+    owner="$(cat "$UPDATE_LOCK_DIR/job_id" 2>/dev/null)"
+    printf '%s\n' "$status_json" | jq -ce --arg owner "$owner" '
+      select($owner != "" and .job_id == $owner and .result != null)
+    ' 2>/dev/null || printf '%s\n' '{"result":"running","phase":"queued"}'
+  elif [ -z "$status_json" ]; then
+    printf '%s\n' '{"result":"idle"}'
+  else
+    printf '%s\n' "$status_json" | jq -ce '
+      objects | select(.result != null) |
+      if .result == "running" then
+        .result="error" | .phase="interrupted" |
+        .message="Панель не получила итог обновления. Проверьте версию CLI и свободное место перед повтором."
+      else . end' 2>/dev/null || printf '%s\n' '{"result":"error","phase":"invalid","message":"Не удалось прочитать состояние обновления"}'
+  fi
 }
 
 start_cli_update() {
   [ -s "$UPDATE_NOTICE_FILE" ] && jq -e '.version | type == "string"' "$UPDATE_NOTICE_FILE" >/dev/null 2>&1 || return 2
   [ -x "$UPDATE_WORKER" ] || return 2
+  # BusyBox df may wrap the device name onto a separate line.
+  df -k "$STATE_DIR" 2>/dev/null | awk 'END {exit !(NF >= 5 && $(NF-2) ~ /^[0-9]+$/ && $(NF-2) > 0)}' || return 4
   mkdir "$UPDATE_LOCK_DIR" 2>/dev/null || return 3
   if [ -d "$LOCK_DIR" ] || [ -d "$EXCLUSIONS_DIR/lock" ] || login_is_running; then
     rmdir "$UPDATE_LOCK_DIR" 2>/dev/null || true
@@ -950,17 +963,18 @@ case "$ACTION" in
   panel.status.refresh|panel.locations.refresh|exclusions.mode.set|vpn.connect.last|vpn.connect.fastest|vpn.connect.location|vpn.disconnect)
     snapshot_refresh_schedule 600 || true ;;
 esac
+if [ "$ACTION" = cli.update.status ]; then
+  ok_json "$ACTION" "$(update_status_data)"
+fi
 require_prerequisites
 
 case "$ACTION" in
-  cli.update.status)
-    ok_json "$ACTION" "$(update_status_data)"
-    ;;
   cli.update.start)
     job_id="$(start_cli_update)"; update_rc=$?
     case "$update_rc" in
       0) ok_json "$ACTION" "$(jq -cn --arg id "$job_id" '{job_id:$id,result:"running"}')" ;;
       3) error_json "$ACTION" OPERATION_IN_PROGRESS 'Another CLI operation is running' 'Wait for the current operation to finish.' null 0 false ;;
+      4) error_json "$ACTION" UPDATE_STORAGE_UNAVAILABLE 'Нет свободного места для обновления CLI или не удалось определить его объём' 'Проверьте накопитель Entware.' null 0 false ;;
       *) error_json "$ACTION" UPDATE_UNAVAILABLE 'No CLI update is available' 'An update must first be detected in a normal CLI response.' null 0 false ;;
     esac
     ;;
@@ -1162,7 +1176,9 @@ case "$ACTION" in
       *) connect_data || error_json "$ACTION" CLI_OUTPUT_UNRECOGNIZED 'VPN connect format is not recognized' "$(cat "$RUN_OUT" | strip_ansi)" "$RUN_RC" "$RUN_DURATION_MS" "$RUN_TRUNCATED"
          vpn_intent_write active || error_json "$ACTION" STORAGE_ERROR 'Could not save VPN intent' 'The panel storage is unavailable.' null 0 false ;;
     esac
-    case "$ACTION" in vpn.connect.last|vpn.connect.fastest) save_current_location;; esac
+    case "$ACTION" in vpn.connect.last|vpn.connect.fastest)
+      vpn_status_recovery_reset || error_json "$ACTION" STORAGE_ERROR 'Could not reset VPN recovery' 'The panel storage is unavailable.' null 0 false
+      save_current_location;; esac
     release_lock
     case "$ACTION" in
       vpn.disconnect) record_user_event 'vpn.disconnect' 'VPN отключён' success ;;
@@ -1209,6 +1225,7 @@ case "$ACTION" in
     fi
     save_current_location
     vpn_intent_write active || error_json "$ACTION" STORAGE_ERROR 'Could not save VPN intent' 'The panel storage is unavailable.' null 0 false
+    vpn_status_recovery_reset || error_json "$ACTION" STORAGE_ERROR 'Could not reset VPN recovery' 'The panel storage is unavailable.' null 0 false
     location="$(jq -r '.location // "VPN"' "$DATA_FILE")"
     release_lock
     record_user_event 'vpn.connect' 'Подключено' success "$location"

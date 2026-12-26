@@ -12,12 +12,14 @@ foreach ($replacement in $replacements.GetEnumerator()) {
 }
 & ([scriptblock]::Create($source)) -RouterHost '192.0.2.1' -RouterUser 'admin' -SshPort 1992 | Out-Null
 if (-not $script:capturedRemote) { throw 'Combined remote script was not assembled.' }
+if (($script:capturedRemote.Split([string[]]@('Installer cleanup: space before'), [StringSplitOptions]::None)).Length -ne 2 -or
+    $script:capturedRemote.IndexOf('Installer cleanup: space before') -gt $script:capturedRemote.IndexOf('CLI_STATUS=')) { throw 'Expected one cleanup before CLI status.' }
 if ($script:capturedRemote -notmatch 'http://192\.0\.2\.1:8088/vpn-panel/') { throw 'Panel HTTP verification is missing.' }
 $version = [IO.File]::ReadAllText((Join-Path $root 'VERSION')).Trim()
 if ($script:capturedRemote -notmatch ('current_version.*' + [regex]::Escape($version))) { throw 'Release history HTTP verification is missing.' }
 if ($script:capturedRemote -notmatch 'ADGUARD_V3_PREPARE' -or $script:capturedRemote -notmatch 'ADGUARD_V3_DEPLOY') { throw 'Preparation or deployment stage is missing.' }
 $bash = Get-Command bash -ErrorAction SilentlyContinue
-$bashPath = if ($bash) { $bash.Source } elseif (Test-Path -LiteralPath 'C:\Program Files\Git\bin\bash.exe') { 'C:\Program Files\Git\bin\bash.exe' } else { $null }
+$bashPath = if ($bash -and $bash.Source -notmatch '\\WindowsApps\\bash\.exe$') { $bash.Source } elseif (Test-Path -LiteralPath 'C:\Program Files\Git\bin\bash.exe') { 'C:\Program Files\Git\bin\bash.exe' } else { $null }
 if (-not $bashPath) { throw 'bash is required to validate generated shell syntax.' }
 $script:capturedRemote | & $bashPath -n -
 if ($LASTEXITCODE -ne 0) { throw 'Combined remote shell syntax failed.' }

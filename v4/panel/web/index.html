@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AdGuard VPN Panel v4.0.0</title>
+  <link id="favicon" rel="icon" href="/vpn-panel/favicon.ico" sizes="any">
+  <script>try{const cb=Date.now(),r=document.documentElement,s=JSON.parse(localStorage.getItem('adguardVpnPanelAppearance')??localStorage.getItem('adguardVpnPanelV2Appearance')),m=innerWidth<=640,d=m?s?.mobile:s?.desktop,t=['night','day'].includes(s?.theme)?s.theme:'evening';r.dataset.theme=t;r.style.setProperty('--poster-url',`url("/vpn-panel/assets/anime-poster.webp?v=${cb}")`);document.querySelector('#favicon').href=`/vpn-panel/favicon.ico?v=${cb}`;if(d){const p=Math.min(.9,Math.max(0,Number(d.panelOpacity)||0)),x=(.9-p)/.9,b={evening:[.22,.18],night:[.18,.15],day:[.055,.04]}[t][m?1:0];r.style.setProperty('--panel-opacity',p);r.style.setProperty('--panel-surface-opacity',(.12+p*(.78/.9)).toFixed(3));r.style.setProperty('--page-overlay-opacity',Math.min(1,.1+p).toFixed(3));r.style.setProperty('--poster-current-opacity',(b+(1-b)*x).toFixed(3));r.style.setProperty('--bg-size',d.bgSize+'%');r.style.setProperty('--bg-pos-x',d.bgPosX+'%');r.style.setProperty('--bg-pos-y',d.bgPosY+'%')}}catch(e){document.documentElement.dataset.theme='evening'}</script>
+  <link rel="stylesheet" href="/vpn-panel/style.css?v=4.0.0">
+</head>
+<body>
+  <svg class="icon-sprite" aria-hidden="true">
+    <symbol id="icon-shield" viewBox="0 0 24 24"><path d="M12 3 4.8 6v5.3c0 4.6 2.9 8 7.2 9.7 4.3-1.7 7.2-5.1 7.2-9.7V6L12 3Z"/><path d="m8.8 12 2.1 2.1 4.5-4.6"/></symbol>
+    <symbol id="icon-login" viewBox="0 0 24 24"><path d="M14 5h4a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-4"/><path d="M10 8.5 13.5 12 10 15.5M13 12H4"/></symbol>
+    <symbol id="icon-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6h.01M4 12h.01M4 18h.01"/></symbol>
+    <symbol id="icon-activity" viewBox="0 0 24 24"><path d="M3 12h4l2-6 4 12 2-6h6"/></symbol>
+    <symbol id="icon-refresh" viewBox="0 0 24 24"><path d="M20 7v5h-5"/><path d="M19 12a7 7 0 1 0-1.7 4.6M4 17v-5h5"/></symbol>
+    <symbol id="icon-link" viewBox="0 0 24 24"><path d="m10 13.5 4-4"/><path d="M7.5 15.8 5.7 17.6a3.2 3.2 0 0 1-4.5-4.5L5 9.3a3.2 3.2 0 0 1 4.5 0M16.5 8.2l1.8-1.8a3.2 3.2 0 1 1 4.5 4.5L19 14.7a3.2 3.2 0 0 1-4.5 0"/></symbol>
+    <symbol id="icon-bolt" viewBox="0 0 24 24"><path d="m13 2-8 12h7l-1 8 8-12h-7l1-8Z"/></symbol>
+    <symbol id="icon-power" viewBox="0 0 24 24"><path d="M12 2v10"/><path d="M6.3 5.7a8 8 0 1 0 11.4 0"/></symbol>
+    <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></symbol>
+    <symbol id="icon-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="icon-download" viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4"/><path d="M4 18v2h16v-2"/></symbol>
+    <symbol id="icon-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M7 7l1 14h8l1-14M10 11v6M14 11v6"/></symbol>
+    <symbol id="icon-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="icon-upload" viewBox="0 0 24 24"><path d="M12 16V4m0 0L8 8m4-4 4 4"/><path d="M4 14v6h16v-6"/></symbol>
+    <symbol id="icon-save" viewBox="0 0 24 24"><path d="M5 3h12l2 2v16H5V3Z"/><path d="M8 3v6h8V3M8 21v-7h8v7"/></symbol>
+    <symbol id="icon-check" viewBox="0 0 24 24"><path d="m5 12.5 4.3 4.3L19 7.2"/></symbol>
+    <symbol id="icon-pin" viewBox="0 0 24 24"><path d="M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.4"/></symbol>
+  </svg>
+
+  <main class="app">
+    <header class="app-header">
+      <div class="brand"><svg class="brand-icon"><use href="#icon-shield"></use></svg><h1>AdGuard VPN Panel v4.0.0</h1></div>
+      <div class="header-actions">
+        <button id="btnVersionHistory" class="btn btn-secondary btn-compact" type="button"><span class="btn-label">Версия</span></button>
+        <button id="btnLogin" class="btn btn-secondary btn-compact" disabled title="Станет доступна, если CLI сообщит, что требуется вход."><svg class="icon"><use href="#icon-login"></use></svg><span class="btn-label">Войти</span></button>
+        <button id="btnExclusions" class="btn btn-secondary btn-compact"><svg class="icon"><use href="#icon-list"></use></svg><span class="btn-label">Исключения</span></button>
+        <button id="btnDiagnostics" class="btn btn-secondary btn-compact"><svg class="icon"><use href="#icon-activity"></use></svg><span class="btn-label">Диагностика</span></button>
+      </div>
+    </header>
+
+    <div id="cliUpdateNotice" class="cli-update-notice hidden" role="status" aria-live="polite">
+      <span id="cliUpdateMessage">Доступно обновление AdGuard VPN CLI.</span>
+      <button id="btnCliUpdate" class="btn btn-primary btn-compact" type="button" disabled>Обновить CLI</button>
+    </div>
+
+    <div class="control-zones">
+      <section id="statusPanel" class="panel status-panel" data-state="unknown">
+        <h2 class="panel-title status-title"><span class="section-icon" aria-hidden="true"><svg class="icon"><use href="#icon-activity"></use></svg></span>Состояние</h2>
+        <div class="status-summary">
+          <div id="statusOrb" class="status-orb" aria-hidden="true"><svg class="status-check"><use href="#icon-check"></use></svg><svg class="status-cross"><use href="#icon-close"></use></svg></div>
+          <span id="statusBadge" class="status-badge status-offline">—</span>
+          <div class="status-divider"></div>
+          <div class="status-line" id="locationRow"><span id="locationLabel" class="visually-hidden">Текущая локация:</span><svg class="status-pin" aria-hidden="true"><use href="#icon-pin"></use></svg><span id="locationBadge" class="location-badge">—</span></div>
+        </div>
+      </section>
+
+      <div class="control-stack">
+        <section class="panel controls-panel">
+          <h2 class="panel-title">Управление VPN</h2>
+          <div class="actions vpn-actions">
+            <button id="btnRefreshStatus" class="btn btn-secondary"><svg class="icon"><use href="#icon-refresh"></use></svg><span class="btn-label">Обновить статус</span></button>
+            <button id="btnConnectLast" class="btn btn-primary"><svg class="icon"><use href="#icon-link"></use></svg><span class="btn-label">Подключить</span></button>
+            <button id="btnFastest" class="btn btn-secondary"><svg class="icon"><use href="#icon-bolt"></use></svg><span class="btn-label">Быстрая</span></button>
+            <button id="btnDisconnect" class="btn btn-danger"><svg class="icon"><use href="#icon-power"></use></svg><span class="btn-label">Отключить</span></button>
+          </div>
+        </section>
+
+        <section class="panel mode-panel">
+          <h2 class="panel-title">Режим исключений</h2>
+          <span id="modeText" class="hidden" aria-hidden="true">—</span>
+          <div class="segmented-control actions"><button id="btnModeGeneral" class="btn btn-secondary">General</button><button id="btnModeSelective" class="btn btn-secondary">Selective</button></div>
+        </section>
+      </div>
+    </div>
+
+    <section class="panel recent-panel">
+      <h2 class="panel-title">Последние действия</h2>
+      <ul id="recentPreview" class="recent-actions" aria-live="polite"><li class="recent-empty">Загружаем действия…</li></ul>
+    </section>
+
+    <section class="panel locations-panel">
+      <div class="panel-header locations-header">
+        <h2 class="panel-title no-margin">Локации</h2>
+        <button id="btnRefreshLocations" class="btn btn-secondary btn-compact"><svg class="icon"><use href="#icon-refresh"></use></svg><span class="btn-label">Обновить список</span></button>
+      </div>
+      <div class="search-row"><svg class="search-icon"><use href="#icon-search"></use></svg><input id="filterInput" type="text" placeholder="Поиск по стране или городу" autocomplete="off"><button id="btnClearFilter" class="search-clear-btn hidden" type="button" aria-label="Очистить поиск" title="Очистить поиск"><svg class="icon"><use href="#icon-close"></use></svg></button></div>
+      <div class="table-wrap"><table><thead><tr><th class="col-country"><span class="desktop-heading">Страна</span><span class="mobile-heading">Локация</span></th><th class="col-city">Город</th><th class="col-ping">Ping</th><th class="col-fav"><span aria-hidden="true">★</span><span class="sr-only">Избранное</span></th><th class="col-action"><span class="sr-only">Действие</span></th></tr></thead><tbody id="locationsBody"><tr><td colspan="5">Загрузка...</td></tr></tbody></table></div>
+    </section>
+
+    <section class="panel appearance-panel">
+      <div class="panel-header appearance-header">
+        <h2 class="panel-title no-margin">Оформление</h2>
+        <div class="theme-switch segmented-control actions" role="group" aria-label="Цветовая тема">
+          <button id="btnThemeEvening" class="btn btn-secondary theme-option" type="button" data-theme-option="evening" aria-pressed="true">Вечерний</button>
+          <button id="btnThemeNight" class="btn btn-secondary theme-option" type="button" data-theme-option="night" aria-pressed="false">Ночной</button>
+          <button id="btnThemeDay" class="btn btn-secondary theme-option" type="button" data-theme-option="day" aria-pressed="false">Дневной</button>
+        </div>
+      </div>
+      <div class="appearance-layout">
+        <div class="settings-grid">
+          <label class="range-field"><span class="range-meta"><span>Прозрачность</span><output id="valueOpacity">—</output></span><input id="rangeOpacity" type="range" min="0" max="0.9" step="0.01"></label>
+          <label class="range-field"><span class="range-meta"><span>Масштаб фона</span><output id="valueBgSize">—</output></span><input id="rangeBgSize" type="range" min="50" max="300" step="1"></label>
+          <label class="range-field"><span class="range-meta"><span>Позиция X</span><output id="valueBgX">—</output></span><input id="rangeBgX" type="range" min="0" max="100" step="1"></label>
+          <label class="range-field"><span class="range-meta"><span>Позиция Y</span><output id="valueBgY">—</output></span><input id="rangeBgY" type="range" min="0" max="100" step="1"></label>
+        </div>
+        <div class="upload-grid">
+          <div class="upload-row"><span class="upload-label">Фон</span><label class="file-picker" for="inputFilePoster">Выберите файл</label><input id="inputFilePoster" class="visually-hidden" type="file" accept="image/webp,image/jpeg,image/png"><span id="posterFileName" class="file-name">Файл не выбран</span><button id="btnUploadPoster" class="btn btn-secondary btn-compact"><svg class="icon"><use href="#icon-upload"></use></svg><span class="btn-label">Загрузить</span></button></div>
+          <div class="upload-row"><span class="upload-label">Favicon</span><label class="file-picker" for="inputFileFavicon">Выберите файл</label><input id="inputFileFavicon" class="visually-hidden" type="file" accept="image/x-icon,image/png"><span id="faviconFileName" class="file-name">Файл не выбран</span><button id="btnUploadFavicon" class="btn btn-secondary btn-compact"><svg class="icon"><use href="#icon-upload"></use></svg><span class="btn-label">Загрузить</span></button></div>
+        </div>
+      </div>
+    </section>
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <div id="diagnosticsModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="diagnosticsTitle">
+      <div class="modal-backdrop" data-close-diagnostics></div>
+      <section class="modal-content diagnostics-content">
+        <header class="modal-header"><h2 id="diagnosticsTitle" class="modal-title">Диагностика</h2><button id="btnCloseDiagnostics" class="btn btn-secondary icon-btn" aria-label="Закрыть"><svg class="icon"><use href="#icon-close"></use></svg></button></header>
+        <section class="modal-section health-section">
+          <div class="section-toolbar"><h3>Готовность панели</h3><button id="btnRefreshHealth" class="btn btn-primary btn-compact"><svg class="icon"><use href="#icon-activity"></use></svg><span class="btn-label">Проверить</span></button></div>
+          <div id="healthStatus" class="health-status">Проверка ещё не запускалась.</div>
+        </section>
+        <section class="modal-section journal-section">
+          <div class="section-toolbar journal-header"><h3>Журнал CLI</h3><div class="journal-actions"><select id="activityDay" class="activity-day" aria-label="Дата журнала"></select><button id="btnDownloadActivity" class="btn btn-secondary btn-compact"><svg class="icon"><use href="#icon-download"></use></svg><span class="btn-label">Скачать полный журнал</span></button><button id="btnClearActivity" class="btn btn-danger btn-compact"><svg class="icon"><use href="#icon-trash"></use></svg><span class="btn-label">Очистить историю</span></button></div></div>
+          <ul id="recentActions" class="recent-actions journal-list"><li class="recent-empty">Действий пока нет</li></ul>
+          <button id="btnLoadMoreActivity" class="btn btn-secondary btn-compact journal-load-more hidden" type="button">Загрузить ещё</button>
+        </section>
+      </section>
+    </div>
+
+    <div id="versionHistoryModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="versionHistoryTitle">
+      <div class="modal-backdrop" data-close-version-history></div>
+      <section class="modal-content version-history-content">
+        <header class="modal-header"><h2 id="versionHistoryTitle" class="modal-title">Версия и история изменений</h2><button id="btnCloseVersionHistory" class="btn btn-secondary icon-btn" type="button" aria-label="Закрыть"><svg class="icon"><use href="#icon-close"></use></svg></button></header>
+        <div id="versionHistory" class="version-history" aria-live="polite"><p class="version-history-loading">Загружаем историю версий…</p></div>
+      </section>
+    </div>
+
+    <div id="cliUpdateModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="cliUpdateTitle">
+      <div class="modal-backdrop" data-close-cli-update></div>
+      <section class="modal-content cli-update-content">
+        <header class="modal-header"><h2 id="cliUpdateTitle" class="modal-title">Обновление AdGuard VPN CLI</h2><button id="btnCloseCliUpdate" class="btn btn-secondary icon-btn" type="button" aria-label="Закрыть"><svg class="icon"><use href="#icon-close"></use></svg></button></header>
+        <p id="cliUpdateConfirmText">Перед обновлением панель временно сохранит исполняемый файл CLI и оба списка в памяти роутера. После установки проверит версию, списки и подключение.</p>
+        <div class="login-actions"><button id="btnConfirmCliUpdate" class="btn btn-primary" type="button">Подтвердить обновление</button></div>
+      </section>
+    </div>
+
+    <div id="loginModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="loginTitle">
+      <div class="modal-backdrop" data-close-login></div>
+      <section class="modal-content login-content">
+        <header class="modal-header"><h2 id="loginTitle" class="modal-title">Вход в AdGuard VPN</h2><button id="btnCloseLogin" class="btn btn-secondary icon-btn" aria-label="Закрыть"><svg class="icon"><use href="#icon-close"></use></svg></button></header>
+        <div class="login-body"><p id="loginHint" class="login-hint">Получаем ссылку для входа…</p><div id="loginProgress" class="login-progress" aria-hidden="true"><span></span></div><a id="loginLink" class="login-link hidden" target="_blank" rel="noopener noreferrer">Открыть страницу входа</a><p id="loginExpires" class="login-expires" aria-live="polite"></p><div class="login-actions"><button id="btnLoginSpeed" class="btn btn-secondary btn-compact hidden" type="button">Проверить вход сейчас</button></div></div>
+      </section>
+    </div>
+
+    <div id="exclusionsModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="exclusionsTitle">
+      <div class="modal-backdrop" data-close-exclusions></div>
+      <section class="modal-content exclusions-content">
+        <header class="modal-header"><h2 id="exclusionsTitle" class="modal-title">Списки исключений</h2><button id="btnCloseExclusions" class="btn btn-secondary icon-btn" aria-label="Закрыть"><svg class="icon"><use href="#icon-close"></use></svg></button></header>
+        <div class="exclusions-toolbar">
+          <button id="btnExclusionsSync" class="btn btn-primary btn-compact"><svg class="icon"><use href="#icon-refresh"></use></svg><span class="btn-label">Обновить сейчас</span></button>
+          <div class="exclusions-schedule"><label>Ежедневно в<input id="exclusionsSchedule" type="time" value="05:00"></label><button id="btnSaveExclusionsSchedule" class="btn btn-secondary btn-compact"><span class="btn-label">Сохранить</span></button></div>
+        </div>
+        <div id="exclusionsSchedulerStatus" class="exclusions-scheduler" role="status" aria-live="polite">
+          <strong id="exclusionsSchedulerDecision">Scheduler ожидает первую проверку</strong>
+          <span id="exclusionsSchedulerDetails">Последняя проверка: — · Следующая попытка: —</span>
+        </div>
+        <div id="exclusionsTaskStatus" class="exclusions-status hidden" role="status" aria-live="polite">
+          <div class="exclusions-task-heading"><strong id="exclusionsTaskTitle"></strong><span id="exclusionsTaskStats"></span></div><div id="exclusionsTaskMessage" class="exclusions-task-message"></div><div id="exclusionsProgress" class="exclusions-progress hidden"><span id="exclusionsProgressBar"></span></div>
+        </div>
+        <section class="exclusion-mode"><div class="exclusion-mode-title"><h3>General</h3><span id="generalExclusionsState" class="exclusion-state">Не настроен</span></div><label>URL источника<input id="generalExclusionsUrl" type="url" inputmode="url" placeholder="https://example.org/general.txt"></label><button id="btnSaveGeneralUrl" class="btn btn-secondary btn-compact"><span class="btn-label">Сохранить</span></button><div id="generalExclusionsSummary" class="exclusion-summary">URL не задан.</div></section>
+        <section class="exclusion-mode"><div class="exclusion-mode-title"><h3>Selective</h3><span id="selectiveExclusionsState" class="exclusion-state">Не настроен</span></div><label>URL источника<input id="selectiveExclusionsUrl" type="url" inputmode="url" placeholder="https://example.org/selective.txt"></label><button id="btnSaveSelectiveUrl" class="btn btn-secondary btn-compact"><span class="btn-label">Сохранить</span></button><div id="selectiveExclusionsSummary" class="exclusion-summary">URL не задан.</div></section>
+        <div class="exclusions-danger-zone"><button id="btnClearExclusions" class="btn btn-danger btn-compact"><svg class="icon"><use href="#icon-trash"></use></svg><span class="btn-label">Очистить списки CLI</span></button></div>
+      </section>
+    </div>
+  </main>
+  <script src="/vpn-panel/app.js?v=4.0.0"></script>
+</body>
+</html>

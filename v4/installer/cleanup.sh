@@ -1,0 +1,108 @@
+# Embedded once in the installer, before the first CLI status request.
+  set -eu
+  current=/opt/var/adguard-vpn-panel
+  legacy=/opt/var/adguard-vpn-panel-v2
+  gate=/tmp/adguard-vpn-panel.lock
+  old_gate=/tmp/adguard-vpn-panel-v2.lock
+  state="$current"
+  # A power loss can leave the temporary alias. Accept only our exact target
+  # and only after acquiring both operation locks.
+  alias_left=no
+  if [ -L "$legacy" ] && [ "$(readlink "$legacy")" = "$current" ] && [ -d "$current" ] && [ ! -L "$current" ]; then
+    alias_left=yes
+  fi
+  if [ -d "$legacy" ] && [ "$alias_left" = no ]; then
+    [ ! -e "$current" ] || { echo 'ERROR: two state directories, refusing to merge.' >&2; exit 8; }
+    state="$legacy"
+  fi
+  for path in /opt/var "$legacy" "$current" "$state/cli-update-backups" "$state/cli-update-raw" /opt/var/adguard-vpn-panel-v1-backups "$legacy-backups" "$current-backups"; do
+    if [ "$path" = "$legacy" ] && [ "$alias_left" = yes ]; then continue; fi
+    if [ -L "$path" ]; then echo "ERROR: unexpected symlink: $path" >&2; exit 8; fi
+    if [ -e "$path" ] && [ ! -d "$path" ]; then echo "ERROR: not a directory: $path" >&2; exit 8; fi
+  done
+  moved=no
+  committed=no
+  old_locked=no
+  finish_install() {
+    rc=$?
+    trap - EXIT HUP INT TERM
+    set +e
+    if { [ "$moved" = yes ] || [ "$committed" = yes ]; } && [ -L "$legacy" ] && [ "$(readlink "$legacy")" = "$current" ]; then
+      rm -f "$legacy" || rc=8
+    fi
+    if [ "$committed" = no ]; then
+      if [ -n "${PANEL_ROLLBACK:-}" ] && [ -f "$PANEL_ROLLBACK/publishing" ]; then
+        if [ -s "$PANEL_ROLLBACK/panel.tgz" ]; then
+          tar -xzf "$PANEL_ROLLBACK/panel.tgz" -C / || echo 'ERROR: file rollback failed' >&2
+        fi
+        while IFS= read -r added; do
+          [ ! -f "$added" ] || rm -f "$added"
+        done < "$PANEL_ROLLBACK/added"
+      fi
+      if [ "$moved" = yes ] && [ ! -e "$legacy" ] && [ ! -L "$legacy" ]; then
+        mv "$current" "$legacy" || echo 'ERROR: state rollback failed' >&2
+      fi
+    fi
+    if [ "$old_locked" = yes ]; then rmdir "$old_gate" 2>/dev/null || true; fi
+    rmdir "$gate" 2>/dev/null || true
+    exit "$rc"
+  }
+  unset PANEL_ROLLBACK
+  mkdir "$gate" 2>/dev/null || { echo 'ERROR: VPN operation busy. Retry installation later.' >&2; exit 8; }
+  trap finish_install EXIT
+  trap 'exit 8' HUP INT TERM
+  mkdir "$old_gate" 2>/dev/null || { echo 'ERROR: previous VPN operation busy.' >&2; exit 8; }
+  old_locked=yes
+  if [ "$alias_left" = yes ]; then
+    [ "$(readlink "$legacy")" = "$current" ] || exit 8
+  fi
+  if [ -d "$state/cli-update.lock" ] || [ -d "$state/exclusions/lock" ]; then
+    echo 'ERROR: update or list lock present. Cleanup cancelled.' >&2
+    exit 8
+  fi
+  removed=0
+  discard() {
+    [ -f "$1" ] && [ ! -L "$1" ] || return 0
+    rm -f "$1"
+    removed=$((removed + 1))
+  }
+  echo 'Installer cleanup: space before (KiB)'
+  df -k /opt
+  for v in v1 v2; do
+    for file in /opt/var/adguard-vpn-panel-"$v"-backups/panel-"$v"-*.tgz; do
+      [ -f "$file" ] || continue
+      name=${file##*/}
+      case "$name" in *[!a-z0-9.-]*) continue;; esac
+      printf '%s\n' "$name" | grep -Eq '^panel-v[12]-[0-9]{8}-[0-9]{6}\.tgz$' || continue
+      discard "$file"
+    done
+  done
+  for file in "$state"/cli-update-backups/cli-*.tgz*; do
+    [ -f "$file" ] || continue
+    name=${file##*/}
+    case "$name" in *[!a-z0-9.-]*) continue;; esac
+    printf '%s\n' "$name" | grep -Eq '^cli-[0-9]{8}-[0-9]{6}-[0-9]+-[0-9]+\.tgz(\.(general\.txt|selective\.txt|state\.json))?$' || continue
+    discard "$file"
+  done
+  for day in "$state"/cli-update-raw/????-??-??; do
+    [ -d "$day" ] && [ ! -L "$day" ] || continue
+    case "${day##*/}" in *[!0-9-]*) continue;; esac
+    printf '%s\n' "${day##*/}" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' || continue
+    for job in "$day"/*-*; do
+      [ -d "$job" ] && [ ! -L "$job" ] || continue
+      case "${job##*/}" in *[!0-9-]*) continue;; esac
+      printf '%s\n' "${job##*/}" | grep -Eq '^[0-9]+-[0-9]+$' || continue
+      for file in "$job"/*.stdout "$job"/*.stderr; do
+        name=${file##*/}
+        case "${name%.*}" in
+          backup|backup-check|old-version|new-version|before-status|after-status|before-general|before-selective|after-general|after-selective|update|reconnect|restored-status|recovery-status|recovery-connect|recovery-check) discard "$file";;
+        esac
+      done
+      rmdir "$job" 2>/dev/null || true
+    done
+    rmdir "$day" 2>/dev/null || true
+  done
+  echo "Installer cleanup: removed $removed files. Space after (KiB)"
+  df -k /opt
+  df -k /opt | awk 'END {exit !(NF >= 5 && $(NF-2) ~ /^[0-9]+$/ && $(NF-2) > 0)}' ||
+    { echo 'ERROR: no usable space on /opt after cleanup.' >&2; exit 8; }

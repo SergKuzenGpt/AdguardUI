@@ -16,7 +16,7 @@ const history = JSON.parse(read('panel', 'web', 'version-history.json'));
 const escapedVersion = version.replaceAll('.', '\\.');
 
 assert.match(version, /^\d+\.\d+\.\d+$/, 'VERSION must use SemVer');
-assert.equal(version, '3.0.3');
+assert.equal(version, '3.1.0');
 assert.match(app, new RegExp("const PANEL_VERSION = '" + escapedVersion + "';"));
 assert.match(html, new RegExp('<title>AdGuard VPN Panel v' + escapedVersion + '</title>'));
 assert.match(html, new RegExp('<h1>AdGuard VPN Panel v' + escapedVersion + '</h1>'));
@@ -26,7 +26,7 @@ assert.match(changelog, new RegExp('^## ' + escapedVersion + ' —', 'm'));
 assert.equal(history.current_version, version);
 assert.equal(history.releases.filter((entry) => entry.version === version).length, 1);
 assert.ok(history.prehistory.some((entry) => entry.title.startsWith('v1')), 'v1 prehistory is required');
-assert.deepEqual(history.releases.map((entry) => entry.version), ['3.0.3', '3.0.2', '3.0.1', '3.0.0', '2.9.2', '2.9.1', '2.9.0', '2.8.1', '2.8.0', '2.7.1', '2.7.0', '2.6.2', '2.6.1', '2.6.0', '2.5.0', '2.4.2', '2.4.1', '2.4.0', '2.3.2', '2.3.0', '2.1.5', '2.1.3', '2.0.0']);
+assert.deepEqual(history.releases.map((entry) => entry.version), ['3.1.0', '3.0.4', '3.0.3', '3.0.2', '3.0.1', '3.0.0', '2.9.2', '2.9.1', '2.9.0', '2.8.1', '2.8.0', '2.7.1', '2.7.0', '2.6.2', '2.6.1', '2.6.0', '2.5.0', '2.4.2', '2.4.1', '2.4.0', '2.3.2', '2.3.0', '2.1.5', '2.1.3', '2.0.0']);
 
 const start = app.indexOf('function versionHistoryMarkup');
 const end = app.indexOf('function renderVersionHistoryFallback');

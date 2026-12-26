@@ -3,6 +3,7 @@
 VPN_INTENT_FILE="${STATE_DIR:-/opt/var/adguard-vpn-panel-v2}/vpn-intent"
 VPN_RECOVERY_DIR="${PANEL_V2_RECOVERY_DIR:-/tmp/adguard-vpn-panel-v2-recovery}"
 VPN_OPERATION_LOCK_DIR="${PANEL_V2_LOCK_DIR:-/tmp/adguard-vpn-panel-v2.lock}"
+VPN_STATUS_RECOVERY_FILE="${STATE_DIR:-/opt/var/adguard-vpn-panel-v2}/vpn-status-recovery.json"
 
 vpn_intent_read() {
   [ -f "$VPN_INTENT_FILE" ] || { printf 'disabled\n'; return; }
@@ -23,4 +24,8 @@ vpn_intent_write() {
 vpn_recovery_cancel() {
   [ -d "$VPN_RECOVERY_DIR" ] || return 1
   : > "$VPN_RECOVERY_DIR/cancel" 2>/dev/null || return 1
+}
+
+vpn_status_recovery_reset() {
+  rm -f "$VPN_STATUS_RECOVERY_FILE"
 }
