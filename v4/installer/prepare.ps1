@@ -62,6 +62,7 @@ MISSING_PACKAGES=''
 opkg list-installed 2>/dev/null | grep -q '^lighttpd-mod-cgi ' || MISSING_PACKAGES="$MISSING_PACKAGES lighttpd-mod-cgi"
 command -v jq >/dev/null 2>&1 || MISSING_PACKAGES="$MISSING_PACKAGES jq"
 command -v timeout >/dev/null 2>&1 || MISSING_PACKAGES="$MISSING_PACKAGES coreutils-timeout"
+[ -s /opt/etc/ssl/certs/ca-certificates.crt ] || [ -s /etc/ssl/certs/ca-certificates.crt ] || MISSING_PACKAGES="$MISSING_PACKAGES ca-bundle"
 command -v curl >/dev/null 2>&1 || MISSING_PACKAGES="$MISSING_PACKAGES curl"
 
 if [ -n "$MISSING_PACKAGES" ]; then

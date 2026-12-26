@@ -1,0 +1,43 @@
+'use strict';
+const fs = require('node:fs');
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+const app = fs.readFileSync(require.resolve('../panel/web/app.js'), 'utf8');
+const html = fs.readFileSync(require.resolve('../panel/web/index.html'), 'utf8');
+const nodes = {};
+const q = id => {
+  assert.ok(html.includes('id="' + id + '"'));
+  return nodes[id] ??= {
+    dataset:{}, classList:{toggle(_, active){ this.active = active; }},
+    addEventListener(_, cb){ this.click = cb; }
+  };
+};
+const calls = [];
+let response = {current:'4.1.0', previous:'4.0.1', release:{version:'4.10.0', notes:'<img onerror=alert()>'}};
+const context = {
+  q, el:{btnVersionHistory:q('btnVersionHistory')}, API_URL:'/cgi-bin/vpn.cgi',
+  PANEL_VERSION:'4.1.0', confirm:()=>true, AbortSignal,
+  setTimeout(cb){ context.poll = cb; }, clearTimeout(){},
+  fetch: async (url, opts) => { calls.push({url, opts}); return {json:async()=>response}; }
+};
+vm.runInNewContext(app.slice(app.indexOf('function setupPanelUpdates()'),app.lastIndexOf("document.addEventListener('DOMContentLoaded'")) + '\nsetupPanelUpdates()',context);
+const idle = () => new Promise(resolve=>setImmediate(resolve));
+(async()=>{
+  await idle();
+  assert.equal(q('panelUpdateNotes').textContent,response.release.notes);
+  assert.equal(q('panelInstall').hidden,false);
+  assert.equal(q('panelRollback').hidden,false);
+  response={accepted:true};
+  q('panelInstall').click();
+  await idle();
+  const {url,opts}=calls.at(-1);
+  assert.equal(url,'/cgi-bin/vpn.cgi?panel-install');
+  assert.equal(opts.method,'POST');
+  assert.equal(opts.headers['X-Panel-Version'],'4.10.0');
+  assert.equal(q('panelRollback').disabled,true);
+  response={current:'4.1.0',release:{version:'4.0.9'},status:'signature'};
+  await context.poll();
+  assert.equal(q('panelInstall').hidden,true);
+  assert.match(q('panelUpdateMessage').textContent,/Подпись/);
+  console.log('Panel update UI fixtures passed');
+})().catch(err=>{ console.error(err); process.exitCode=1; });

@@ -1,0 +1,49 @@
+name: Publish AdguardUI
+on:
+  push:
+    tags: ['v*.*.*']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - shell: pwsh
+        working-directory: v4
+        run: |
+          $env:PATH = "C:\Program Files\Git\bin;" + $env:PATH
+          Get-ChildItem tests/*-fixtures.js | ForEach-Object {
+            node $_.FullName
+            if ($LASTEXITCODE) { throw $_.Name }
+          }
+          ./tests/installer-build-fixtures.ps1
+          ./tests/router-shell-mode-fixtures.ps1
+  release:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build and simulate upgrade
+        run: |
+          set -eu
+          pwsh -File v4/build-release.ps1 -Tag "$GITHUB_REF_NAME" -OutputDirectory dist
+          sh v4/tests/panel-update-fixtures.sh dist/panel.json
+      - name: Sign and verify
+        env:
+          SIGNING_KEY: ${{ secrets.PANEL_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$SIGNING_KEY" | openssl dgst -sha256 -sign /dev/stdin -out dist/panel.sig dist/panel.json
+          openssl dgst -sha256 -verify v4/release-public.pem -signature dist/panel.sig dist/panel.json
+      - name: Publish stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/panel.json dist/panel.sig dist/verify-*.gz "dist/AdguardUI-$GITHUB_REF_NAME.zip" --verify-tag --title "AdguardUI $GITHUB_REF_NAME" --notes-file dist/notes.md

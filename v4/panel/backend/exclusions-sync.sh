@@ -1,4 +1,5 @@
 #!/opt/bin/sh
+[ ! -f /opt/var/adguard-vpn-panel/self-update/pending ] || exit 0
 # Background synchronizer for Panel URL exclusion lists.
 PATH=/opt/bin:/opt/sbin:/bin:/sbin:/usr/bin:/usr/sbin
 [ -n "${PANEL_EXTRA_PATH:-}" ] && PATH="$PANEL_EXTRA_PATH:$PATH"

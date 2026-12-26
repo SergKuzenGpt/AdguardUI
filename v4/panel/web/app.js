@@ -1,5 +1,5 @@
 const API_URL = '/cgi-bin/vpn.cgi';
-const PANEL_VERSION = '4.0.0';
+const PANEL_VERSION = '4.1.0';
 const q = (id) => document.getElementById(id);
 
 const countryTranslations = { Ukraine:'Украина', Lithuania:'Литва', Moldova:'Молдова', Estonia:'Эстония', Poland:'Польша', Sweden:'Швеция', Romania:'Румыния', Czechia:'Чехия', Denmark:'Дания', Austria:'Австрия', Latvia:'Латвия', Russia:'Россия', Slovakia:'Словакия', Bulgaria:'Болгария', Croatia:'Хорватия', Germany:'Германия', Belgium:'Бельгия', Italy:'Италия', Switzerland:'Швейцария', 'United Kingdom':'Великобритания', France:'Франция', Netherlands:'Нидерланды', Finland:'Финляндия', Kazakhstan:'Казахстан', Spain:'Испания', Norway:'Норвегия', Luxembourg:'Люксембург', Ireland:'Ирландия', Serbia:'Сербия', Egypt:'Египет', Hungary:'Венгрия', Greece:'Греция', Turkey:'Турция', Portugal:'Португалия', Iceland:'Исландия', Cyprus:'Кипр', Israel:'Израиль', 'United States':'США', Canada:'Канада', Nepal:'Непал', Nigeria:'Нигерия', UAE:'ОАЭ', Mexico:'Мексика', China:'Китай', 'South Korea':'Южная Корея', Colombia:'Колумбия', Thailand:'Таиланд', Taiwan:'Тайвань', Singapore:'Сингапур', Vietnam:'Вьетнам', Cambodia:'Камбоджа', 'South Africa':'ЮАР', Philippines:'Филиппины', India:'Индия', Chile:'Чили', Brazil:'Бразилия', Indonesia:'Индонезия', Argentina:'Аргентина', Japan:'Япония', 'Hong Kong':'Гонконг', 'New Zealand':'Новая Зеландия', Peru:'Перу', Australia:'Австралия' };
@@ -784,3 +784,78 @@ refreshRecentPreview().catch((error) => showToast(error.message, 'error-toast', 
   scheduleMidnightSync();
   pollCliUpdate();
 })();
+
+// Panel releases are independent of CLI updates.
+function setupPanelUpdates() {
+  const title = q('panelUpdateTitle'), message = q('panelUpdateMessage');
+  const install = q('panelInstall'), rollback = q('panelRollback'), check = q('panelCheck');
+  const buttons = [install, rollback, check];
+  const messages = {
+    restored: 'Установка прервана. Рабочая версия восстановлена.',
+    recovery: 'Восстановление не завершено. Планировщик повторит попытку.',
+    interrupted: 'Операция прервана. Повторите попытку.',
+    network: 'Не удалось получить релиз. Проверьте доступ к GitHub и сертификаты.',
+    no_key: 'Ключ проверки отсутствует. Повторите установку с открытым ключом релиза.',
+    signature: 'Подпись пакета не подтверждена. Установка отменена.',
+    invalid: 'Версия или состав пакета не подходят. Проверьте обновления.',
+    busy: 'Выполняется другая операция. Повторите позже.',
+    failed: 'Не удалось завершить операцию.',
+    space: 'Для обновления нужно не менее 24 МиБ на разделе Entware.',
+    denied: 'Откройте панель по IP-адресу роутера на порту 8088.'
+  };
+  let timer, loading = false;
+  async function refresh(action = 'status', version = '') {
+    if (loading) return;
+    loading = true;
+    clearTimeout(timer);
+    buttons.forEach(b => b.disabled = true);
+    let delay = 60000;
+    try {
+      const post = action !== 'status';
+      const response = await fetch(API_URL + '?panel-' + action, {
+        cache: 'no-store', signal: AbortSignal.timeout(12000),
+        ...(post ? {method:'POST', headers:{'X-Panel-Update':'1','X-Panel-Version':version}} : {})
+      });
+      const data = await response.json();
+      if (data.error) { message.textContent = messages[data.error] || messages.failed; return; }
+      if (data.accepted || data.busy) {
+        message.textContent = data.status === "recovery" ? messages.recovery : 'Выполняется операция…';
+        delay = 1800;
+        return;
+      }
+      if (!data.current) throw new Error();
+      if (data.current !== PANEL_VERSION) { location.replace(location.pathname + '?v=' + encodeURIComponent(data.current)); return; }
+      const latest = data.release?.version;
+      const available = latest && latest.localeCompare(PANEL_VERSION, 'en', {numeric:true}) > 0;
+      el.btnVersionHistory.classList.toggle('has-update', !!available);
+      el.btnVersionHistory.title = available ? 'Доступна версия ' + latest : 'Версия и история изменений';
+      title.textContent = available ? 'Доступна версия ' + latest : 'Панель ' + PANEL_VERSION;
+      q('panelUpdateNotes').textContent = available ? data.release.notes : '';
+      message.textContent = messages[data.status] || (data.checked
+        ? (available ? 'Проверено ' : 'Новых версий нет. Проверено ') + new Date(data.checked * 1000).toLocaleString()
+        : 'Ожидается первая проверка.');
+      install.hidden = !available;
+      install.dataset.version = latest || '';
+      rollback.hidden = !data.previous;
+      rollback.dataset.version = data.previous;
+      rollback.textContent = 'Вернуть ' + data.previous;
+    } catch {
+      message.textContent = 'Нет ответа от панели. Повторяем запрос…';
+      delay = 5000;
+    } finally {
+      loading = false;
+      buttons.forEach(b => b.disabled = delay === 1800);
+      timer = setTimeout(refresh, delay);
+    }
+  }
+  for (const [button, action] of [[install,'install'], [rollback,'rollback']]) {
+    button.addEventListener('click', () => {
+      const version = button.dataset.version;
+      if (confirm('Перейти на версию ' + version + '? Панель перезагрузится.')) refresh(action, version);
+    });
+  }
+  check.addEventListener('click', () => refresh('check'));
+  el.btnVersionHistory.addEventListener('click', () => refresh());
+  refresh();
+}
+document.addEventListener('DOMContentLoaded', setupPanelUpdates);

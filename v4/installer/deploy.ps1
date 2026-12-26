@@ -1,5 +1,5 @@
 function New-DeployScript {
-  param([string]$RouterUser, [string]$Root)
+  param([string]$RouterUser, [string]$Root, [switch]$Package)
   $root = $Root
 $cliHome = if ($RouterUser -eq 'root') { '/opt/root' } else { "/opt/home/$RouterUser" }
 $installFiles = [ordered]@{
@@ -10,18 +10,25 @@ $installFiles = [ordered]@{
   'backend/cli-update.sh' = @{ Source = Join-Path $root 'panel/backend/cli-update.sh'; Target = '/opt/share/www/cgi-bin/cli-update.sh'; Mode = 755 }
   'backend/vpn-recovery.sh' = @{ Source = Join-Path $root 'panel/backend/vpn-recovery.sh'; Target = '/opt/share/www/cgi-bin/vpn-recovery.sh'; Mode = 755 }
   'backend/vpn-recovery-common.sh' = @{ Source = Join-Path $root 'panel/backend/vpn-recovery-common.sh'; Target = '/opt/share/www/cgi-bin/vpn-recovery-common.sh'; Mode = 644 }
-  'backend/snapshot-refresh.sh' = @{ Source = Join-Path $root 'panel/backend/snapshot-refresh.sh'; Target = '/opt/share/www/cgi-bin/snapshot-refresh.sh'; Mode = 755 }
+  'backend/snapshot-refresh.sh' = @{ Source = Join-Path $root 'panel/backend/snapshot-refresh.sh'; Target = '/opt/share/www/cgi-bin/snapshot-worker.sh'; Mode = 755 }
+  'backend/panel-tick.sh' = @{ Source = Join-Path $root 'panel/backend/panel-tick.sh'; Target = '/opt/share/www/cgi-bin/snapshot-refresh.sh'; Mode = 755 }
   'backend/snapshot-refresh-common.sh' = @{ Source = Join-Path $root 'panel/backend/snapshot-refresh-common.sh'; Target = '/opt/share/www/cgi-bin/snapshot-refresh-common.sh'; Mode = 644 }
   'diagnostics/exclusions-sync-verify-readonly.sh' = @{ Source = Join-Path $root 'diagnostics/exclusions-sync-verify-readonly.sh'; Target = '/opt/var/adguard-vpn-panel/verify-lists.sh'; Mode = 700 }
   'diagnostics/vpn-recovery-verify-readonly.sh' = @{ Source = Join-Path $root 'diagnostics/vpn-recovery-verify-readonly.sh'; Target = '/opt/var/adguard-vpn-panel/verify-vpn-recovery.sh'; Mode = 700 }
+  'backend/panel-update.sh' = @{ Source = Join-Path $root 'panel/backend/panel-update.sh'; Target = '/opt/var/adguard-vpn-panel/panel-update.sh'; Mode = 700 }
   'web/index.html' = @{ Source = Join-Path $root 'panel/web/index.html'; Target = '/opt/share/www/vpn-panel/index.html'; Mode = 644 }
   'web/app.js' = @{ Source = Join-Path $root 'panel/web/app.js'; Target = '/opt/share/www/vpn-panel/app.js'; Mode = 644 }
   'web/style.css' = @{ Source = Join-Path $root 'panel/web/style.css'; Target = '/opt/share/www/vpn-panel/style.css'; Mode = 644 }
   'web/version-history.json' = @{ Source = Join-Path $root 'panel/web/version-history.json'; Target = '/opt/share/www/vpn-panel/version-history.json'; Mode = 644 }
 }
 
+$installFiles['backend/panel-verify'] = @{ Target = '/opt/var/adguard-vpn-panel/panel-verify'; Mode = 700 }
+$payload = [ordered]@{}
+$layout = foreach ($entry in $installFiles.GetEnumerator()) {
+  "$($entry.Key) $($entry.Value.Mode) $($entry.Value.Target)"
+}
 $sourceFiles = [ordered]@{}
-foreach ($item in $installFiles.GetEnumerator()) { $sourceFiles[$item.Key] = $item.Value.Source }
+foreach ($item in $installFiles.GetEnumerator()) { if ($item.Key -ne 'backend/panel-verify') { $sourceFiles[$item.Key] = $item.Value.Source } }
 
 foreach ($file in $sourceFiles.Values) {
   if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing source file: $file" }
@@ -131,15 +138,34 @@ foreach ($item in $sourceFiles.GetEnumerator()) {
   } elseif ($item.Key -eq 'diagnostics/vpn-recovery-verify-readonly.sh') {
     $bytes = [Text.UTF8Encoding]::new($false).GetBytes($vpnVerifySource)
   } else {
-    $bytes = [IO.File]::ReadAllBytes($item.Value)
+    $text = [IO.File]::ReadAllText($item.Value).Replace("`r`n","`n")
+    if ($item.Key -eq 'backend/panel-update.sh') {
+      $bind = if ($Package) { '__BIND__' } else { $RouterHost }
+      $keyPath = Join-Path $root 'release-public.pem'
+      $key = if (Test-Path -LiteralPath $keyPath) { [Convert]::ToBase64String([IO.File]::ReadAllBytes($keyPath)) } else { '' }
+      if (!$key) { throw 'Missing release-public.pem' }
+      $text = $text.Replace('__PUBLIC_KEY__',$key).Replace('__BIND__',$bind).Replace('__LAYOUT__',($layout -join "`n"))
+    }
+    $bytes = [Text.UTF8Encoding]::new($false).GetBytes($text)
   }
   $encoded = [Convert]::ToBase64String($bytes)
+  if ($Package) { $payload[$item.Key] = $encoded; continue }
   $remote.Add("mkdir -p `"`$STAGE/$(Split-Path $item.Key -Parent)`"")
   $remote.Add("base64 -d > `"`$STAGE/$($item.Key)`" <<'PANEL_FILE'")
   $remote.Add($encoded)
   $remote.Add('PANEL_FILE')
 }
 
+if ($Package) {
+  return [ordered]@{ format=1; version=[IO.File]::ReadAllText((Join-Path $root 'VERSION')).Trim(); layout=$layout; files=$payload }
+}
+$remote.Add('if command -v gunzip >/dev/null; then gunzip -c "$PANEL_ROLLBACK/verifier.gz"; else /opt/bin/busybox gunzip -c "$PANEL_ROLLBACK/verifier.gz"; fi > "$STAGE/backend/panel-verify"')
+$remote.Add('rm -f "$PANEL_ROLLBACK/verifier.gz"')
+$remote.Add('chmod 700 "$STAGE/backend/panel-verify"')
+$remote.Add('[ "$("$STAGE/backend/panel-verify" arch)" = "$PANEL_ARCH" ] || { echo "Incompatible verifier" >&2; exit 8; }')
+$remote.Add('sh -n "$STAGE/backend/panel-tick.sh"')
+$remote.Add('sh -n "$STAGE/backend/panel-update.sh"')
+$remote.Add('[ ! -f /opt/var/adguard-vpn-panel/self-update/pending ] || { echo "Panel recovery pending" >&2; exit 8; }')
 $remote.Add('for file in "$STAGE/cgi/adguard-vpn-api.cgi" "$STAGE/backend/exclusions-sync.sh" "$STAGE/backend/vpn-recovery.sh" "$STAGE/diagnostics/exclusions-sync-verify-readonly.sh"; do sed "s|__CLI_HOME__|$CLI_HOME|g" "$file" > "$file.profile" && mv "$file.profile" "$file" || exit 8; done')
 $remote.Add('if ! HOME="$CLI_HOME" XDG_CONFIG_HOME="$CLI_HOME/.config" XDG_DATA_HOME="$CLI_HOME/.local/share" XDG_CACHE_HOME="$CLI_HOME/.cache" "$CLI_BIN" status > "$STAGE/profile-status.stdout" 2> "$STAGE/profile-status.stderr"; then echo "ERROR: CLI profile status failed for $CLI_HOME" >&2; cat "$STAGE/profile-status.stderr" >&2; exit 8; fi')
 $remote.Add('if grep -qiE "not logged in|please log in" "$STAGE/profile-status.stdout" "$STAGE/profile-status.stderr"; then echo "ERROR: CLI profile is not logged in: $CLI_HOME" >&2; exit 8; fi')

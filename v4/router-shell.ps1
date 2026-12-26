@@ -57,6 +57,25 @@ function Resolve-RouterHost {
   return $verified[$number - 1]
 }
 
+function Set-PanelVerifierPayload {
+  param([string]$ScriptText, [string]$Machine, [string]$ElfHeader)
+  $arch = switch -Regex ($Machine) {
+    '^mips' {
+      # First six ELF bytes include class and byte order.
+      if ($ElfHeader -ceq 'f0VMRgEB') { 'mipsle' }
+      elseif ($ElfHeader -ceq 'f0VMRgEC') { 'mips' }
+      else { throw 'Cannot determine MIPS byte order from Entware BusyBox.' }
+    }
+    '^(arm64|aarch64)$' { 'arm64' }
+    '^armv[5-8].*l$' { 'arm' }
+    '^x86_64$' { 'amd64' }
+    default { throw "Unsupported machine: $Machine" }
+  }
+  $file = Join-Path $PSScriptRoot "verifier/bin/$arch.gz"
+  $data = [Convert]::ToBase64String([IO.File]::ReadAllBytes($file),[Base64FormattingOptions]::InsertLineBreaks).Replace("`r",'')
+  return $ScriptText.Replace('__PANEL_ARCH__',$arch).Replace('__PANEL_VERIFY_GZ__',$data)
+}
+
 function New-RouterSingleSessionTransport {
   param(
     [Parameter(Mandatory)] [string]$RemoteScript,
@@ -112,7 +131,7 @@ function Invoke-RouterSessionProcess {
       # Repeating exec sh is harmless in Entware and covers a command sent
       # before the Keenetic CLI is ready after password authentication.
       $process.StandardInput.Write("exec sh`n")
-      $process.StandardInput.Write("[ -x $ShellPath ] && printf '%s%s\n' '$left' '$right'`n")
+      $process.StandardInput.Write("[ -x $ShellPath ] && printf '%s%s|%s|%s\n' '$left' '$right' `"`$(uname -m)`" `"`$(dd if=/opt/bin/busybox bs=6 count=1 2>/dev/null | $Base64Path)`"`n")
       $process.StandardInput.Flush()
       $deadline = [DateTime]::UtcNow.AddSeconds(3)
       while (-not $ready -and [DateTime]::UtcNow -lt $deadline) {
@@ -129,6 +148,11 @@ function Invoke-RouterSessionProcess {
     }
     if (-not $ready) {
       throw 'Entware shell did not confirm entry within this SSH session; no installer payload was sent.'
+    }
+    if ($RemoteScript.Contains('__PANEL_VERIFY_GZ__')) {
+      $fields = $line.Substring($line.IndexOf($marker) + $marker.Length).Split('|')
+      if ($fields.Length -ne 3) { throw 'Router architecture probe failed' }
+      $RemoteScript = Set-PanelVerifierPayload $RemoteScript $fields[1] $fields[2]
     }
     $transport = New-RouterSingleSessionTransport -RemoteScript $RemoteScript -ShellPath $ShellPath -Base64Path $Base64Path
     $process.StandardInput.Write($transport + "`n")

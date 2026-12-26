@@ -28,6 +28,9 @@ function Encode-RemoteScript([string]$script) {
 }
 $preflight = @'
 PATH=/opt/bin:/opt/sbin:/bin:/sbin:/usr/bin:/usr/sbin
+for marker in /opt/var/adguard-vpn-panel/self-update/lock /opt/var/adguard-vpn-panel/self-update/pending; do
+  [ ! -e "$marker" ] || { echo 'Panel update or recovery in progress. Retry after completion.' >&2; exit 8; }
+done
 CLI_HOME='__CLI_HOME__'
 CLI_BIN="$(command -v adguardvpn-cli 2>/dev/null || true)"
 [ -n "$CLI_BIN" ] && [ -x "$CLI_BIN" ] || { echo 'ERROR: adguardvpn-cli is not installed or not on PATH.' >&2; exit 8; }
@@ -53,6 +56,10 @@ $remote = [string]::Join([char]10, @(
   'ADGUARD_PREPARE',
   'PANEL_ROLLBACK="$(mktemp -d /tmp/adguard-panel-rollback.XXXXXX)"',
   'export PANEL_ROLLBACK',
+  'export PANEL_ARCH=__PANEL_ARCH__',
+  '/opt/bin/base64 -d > "$PANEL_ROLLBACK/verifier.gz" <<''PANEL_BINARY''',
+  '__PANEL_VERIFY_GZ__',
+  'PANEL_BINARY',
   $migration,
   "/opt/bin/base64 -d <<'ADGUARD_DEPLOY' | /opt/bin/sh",
   (Encode-RemoteScript $deploy),
@@ -62,6 +69,7 @@ $remote = [string]::Join([char]10, @(
   '/opt/etc/init.d/S20adguard-vpn-panel-crond status',
   ('curl -fsS --max-time 10 "http://' + $RouterHost + ':8088/vpn-panel/" | grep -F "AdGuard VPN Panel v' + $version + '" >/dev/null'),
   ('curl -fsS --max-time 10 "http://' + $RouterHost + ':8088/vpn-panel/version-history.json" | grep -F "\"current_version\": \"' + $version + '\"" >/dev/null'),
+  ('[ "$(curl -fsS --max-time 10 "http://' + $RouterHost + ':8088/cgi-bin/vpn.cgi?panel-health")" = "' + $version + '" ]'),
   'committed=yes',
   'rm -f "$PANEL_ROLLBACK/panel.tgz" "$PANEL_ROLLBACK/added" "$PANEL_ROLLBACK/publishing"',
   'rmdir "$PANEL_ROLLBACK"',

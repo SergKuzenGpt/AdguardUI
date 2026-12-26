@@ -11,7 +11,15 @@ const installer = read('install-panel-v4.ps1');
 const transport = read('router-shell.ps1');
 const manifest = [...deploy.matchAll(/^\s*'([^']+)' = @\{ Source = Join-Path \$root '([^']+)'; Target = '([^']+)'; Mode = (\d+) \}/gm)]
   .map((match) => ({stage:match[1], source:match[2], target:match[3], mode:Number(match[4])}));
-assert.equal(manifest.length, 15, 'deployment manifest was not parsed');
+assert.equal(manifest.length, 17, 'deployment manifest was not parsed');
+assert.doesNotMatch(prepare, /openssl-util/);
+assert.match(deploy, /backend\/panel-verify/);
+for (const arch of ['mipsle','mips','arm','arm64','amd64']) {
+  const elf = require('node:zlib').gunzipSync(fs.readFileSync(path.join(root,'verifier','bin',arch+'.gz')));
+  assert.equal(elf.toString('hex',0,4),'7f454c46');
+  assert.equal(elf[5],arch==='mips'?2:1);
+  assert.equal(arch==='mips'?elf.readUInt16BE(18):elf.readUInt16LE(18),{mips:8,mipsle:8,arm:40,arm64:183,amd64:62}[arch]);
+}
 function allFiles(directory) {
   return fs.readdirSync(path.join(root, directory), {withFileTypes:true}).flatMap((entry) => {
     const name = path.posix.join(directory, entry.name);

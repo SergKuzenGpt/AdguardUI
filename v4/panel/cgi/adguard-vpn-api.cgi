@@ -9,6 +9,12 @@ export XDG_CONFIG_HOME="$HOME/.config"
 export XDG_DATA_HOME="$HOME/.local/share"
 export XDG_CACHE_HOME="$HOME/.cache"
 
+case "${QUERY_STRING:-}" in
+  panel-status|panel-install|panel-rollback|panel-check)
+    exec /opt/bin/sh /opt/var/adguard-vpn-panel/panel-update.sh "$QUERY_STRING" ;;
+esac
+[ "${QUERY_STRING:-}" = panel-health ] || [ ! -f /opt/var/adguard-vpn-panel/self-update/pending ] || { printf 'Status: 503 Service Unavailable\r\n\r\n'; exit 0; }
+
 CLI="${ADGUARD_VPN_CLI:-$(command -v adguardvpn-cli 2>/dev/null)}"
 PANEL_RUNTIME_CLI="$CLI"
 export PANEL_RUNTIME_CLI
@@ -61,6 +67,9 @@ DEFAULT_SELECTIVE_URL='https://gist.githubusercontent.com/SergKuzenGpt/0c1e0d1c7
 . "$RECOVERY_COMMON"
 [ -r "$SNAPSHOT_REFRESH_COMMON" ] || { printf 'Status: 500 Internal Server Error\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nRequired snapshot scheduler helper is unavailable.\n'; exit 2; }
 . "$SNAPSHOT_REFRESH_COMMON"
+if [ "${QUERY_STRING:-}" = panel-health ]; then
+  exec /opt/bin/sh /opt/var/adguard-vpn-panel/panel-update.sh panel-health
+fi
 
 RUN_OUT=''
 RUN_ERR=''

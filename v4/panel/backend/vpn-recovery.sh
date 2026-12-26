@@ -1,4 +1,5 @@
 #!/opt/bin/sh
+[ ! -f /opt/var/adguard-vpn-panel/self-update/pending ] || exit 0
 # Cron-driven VPN recovery. Retry progress is deliberately process-local.
 PATH=/opt/bin:/opt/sbin:/opt/usr/bin:/opt/usr/sbin:/bin:/sbin:/usr/bin:/usr/sbin
 [ -n "${PANEL_EXTRA_PATH:-}" ] && PATH="$PANEL_EXTRA_PATH:$PATH"

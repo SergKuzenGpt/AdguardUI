@@ -1,0 +1,119 @@
+#!/bin/sh
+# All destinations and network requests are redirected into a disposable tree.
+set -eu
+worker=$(dirname "$0")/../panel/backend/panel-update.sh
+root=$(mktemp -d)
+trap 'rm -rf "$root"' EXIT
+cp "$worker" "$root/template"
+cp "$1" "$root/package"
+cp "$(dirname "$1")/verify-amd64.gz" "$root/verify.gz"
+cd "$root"
+mkdir bin
+if [ -n "${WINDOWS_JQ:-}" ]; then
+  gzip -c "$WINDOWS_VERIFIER" > verify.gz
+  cp "$WINDOWS_JQ" bin/native-jq.exe
+  printf '%s\n' '#!/bin/sh' 'if [ "$2" = dir ]; then export MSYS2_ARG_CONV_EXCL="*"; fi
+exec "$TEST_ROOT/bin/native-jq.exe" -b "$@"' > bin/jq
+  chmod +x bin/jq
+fi
+export TEST_ROOT="$root"
+PATH="$root/bin:$PATH"
+export PATH
+openssl genrsa -out private 2048 2>/dev/null
+key=$(openssl rsa -in private -pubout 2>/dev/null | base64 | tr -d '\r\n')
+jq -r '.layout[]' package > layout
+ver=$(jq -r .version package)
+jq --arg dir "$root" -r '.layout[] | sub("/opt/";$dir+"/opt/")' package > local-layout
+jq -n --arg ver "$ver" '{tag_name:("v"+$ver),body:"test",draft:false,prerelease:false,assets:[{name:"panel.json"},{name:"panel.sig"}]}' > latest
+sed -e 's/^PATH=.*/PATH=$PATH/' -e "s|/opt/share/|$root/opt/share/|g;s|/opt/var/|$root/opt/var/|g" -e "s|/tmp/adguard|$root/adguard|g" \
+    -e "s|__PUBLIC_KEY__|$key|" -e 's/__BIND__/192.0.2.1/' template |
+  awk '/^layout=/{print "layout=$(cat \"$TEST_ROOT/local-layout\")"; next}1' > update
+! grep -q '^state=/opt' update || exit 1
+# Exercise the installed successor, with paths redirected to the sandbox.
+sed 's/^host=.*/host=__BIND__:8088/' update > candidate
+echo '# successor' >> candidate
+base64 < candidate | tr -d '\r\n' > encoded-worker
+jq --rawfile paths local-layout --rawfile worker encoded-worker --arg hash "$(sha256sum verify.gz | cut -d' ' -f1)" '
+  .layout=($paths|split("\n")|map(select(length>0))) |
+  .files["backend/panel-update.sh"]=$worker | .verifiers.amd64=$hash' package > panel.json
+cp panel.json valid
+openssl dgst -sha256 -sign private -out panel.sig panel.json
+while read -r name mode path; do
+  case "$path" in "$root"/opt/*) ;; *) exit 1 ;; esac
+  mkdir -p "$(dirname "$path")"
+  case "$name" in
+    backend/panel-verify) gunzip -c verify.gz > "$path"; chmod 700 "$path"; continue ;;
+    backend/panel-update.sh) cp update "$path"; continue ;;
+  esac
+  jq -r --arg name "$name" '.files[$name]' package > encoded
+  base64 -d < encoded | sed "s/$ver/4.0.1/g;s|__CLI_HOME__|/opt/root|g" > "$path"
+done < local-layout
+cat > bin/curl <<'SH'
+#!/bin/sh
+set -eu
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) shift; out=$1 ;;
+    */latest) src=latest ;;
+    */panel.json) src=panel.json ;;
+    */verify-amd64.gz) src=verify.gz ;;
+    */panel.sig) src=panel.sig ;;
+    */vpn-panel/) src=opt/share/www/vpn-panel/index.html ;;
+    *panel-health) [ ! -f "$TEST_ROOT/fail" ] || exit 22
+      jq -r .current_version "$TEST_ROOT/opt/share/www/vpn-panel/version-history.json"; exit ;;
+  esac
+  shift
+done
+cp "$TEST_ROOT/$src" "$out"
+SH
+chmod +x bin/curl
+state=opt/var/adguard-vpn-panel
+dir=$state/self-update
+echo keep > "$state/settings.json"
+sh update panel-install | tail -n +4 | jq -e '.error=="denied"' >/dev/null
+sh update panel-health | tail -n +4 | grep -qx 4.0.1
+sh update tick
+sh update panel-status | tail -n +4 | jq -e --arg v "$ver" '.release.version==$v and .current=="4.0.1"' >/dev/null
+mv latest hidden-latest
+sh update tick
+mv hidden-latest latest
+if sh update install 4.0.1; then exit 1; fi
+grep -qx invalid "$dir/status"
+echo x >> panel.json
+if sh update install "$ver" 2>/dev/null; then exit 1; fi
+grep -qx signature "$dir/status"
+cp valid panel.json
+cp verify.gz original.gz
+echo x >> verify.gz
+if sh update install "$ver"; then exit 1; fi
+grep -qx signature "$dir/status"
+mv original.gz verify.gz
+touch fail
+if sh update install "$ver"; then exit 1; fi
+grep -qx restored "$dir/status"
+rm fail
+sh update install "$ver"
+grep -q '^export HOME=/opt/root' opt/share/www/cgi-bin/vpn.cgi
+sh update panel-status | tail -n +4 | jq -e --arg v "$ver" '.previous=="4.0.1" and .current==$v' >/dev/null
+grep -q '^# successor' "$state/panel-update.sh"
+cp "$dir/previous/web/app.js" original-js
+echo tamper >> "$dir/previous/web/app.js"
+if sh "$state/panel-update.sh" rollback 4.0.1; then exit 1; fi
+grep -qx invalid "$dir/status"
+cp original-js "$dir/previous/web/app.js"
+sh "$state/panel-update.sh" rollback 4.0.1
+sh update panel-status | tail -n +4 | jq -e --arg v "$ver" '.previous==$v and .current=="4.0.1"' >/dev/null
+cp -R "$dir/previous" "$dir/saved"
+mkdir "$dir/lock"
+echo $$ > "$dir/lock/pid"
+echo old-boot > "$dir/lock/boot"
+echo restore > "$dir/pending"
+cmp update "$state/panel-update.sh"
+echo broken > opt/share/www/cgi-bin/vpn.cgi
+echo broken > "$state/panel-update.sh"
+sh "$dir/saved/backend/panel-update.sh" tick
+grep -q '^# successor' "$state/panel-update.sh"
+grep -q '^export HOME=/opt/root' opt/share/www/cgi-bin/vpn.cgi
+grep -qx keep "$state/settings.json"
+[ ! -d "$dir/work" ] && [ ! -d "$dir/saved" ] && [ ! -f "$dir/pending" ] || exit 1
+echo 'Panel update fixtures passed'
