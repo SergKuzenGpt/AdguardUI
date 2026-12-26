@@ -127,8 +127,13 @@ if [ "$action" = tick ] || [ "$action" = check ]; then
   [ -n "$key" ] || { write next "$((now+86400))"; exit 1; }
   failure=network
   fetch "https://api.github.com/repos/$repo/releases/latest" 524288 work/latest
-  jq -ce 'select(.draft==false and .prerelease==false) |
-    select(.tag_name | test("^v(0|[1-9][0-9]{0,5})(\\.(0|[1-9][0-9]{0,5})){2}$")) |
+  failure=metadata
+  # Entware jq may have no Oniguruma. Validate ASCII digits without regex.
+  jq -ce 'def component:
+      length >= 1 and length <= 6 and (length == 1 or .[0:1] != "0")
+      and (explode | all(. >= 48 and . <= 57));
+    select(.draft==false and .prerelease==false) |
+    select(.tag_name | startswith("v") and (.[1:] | split(".") | length == 3 and all(component))) |
     select([.assets[].name] | contains(["panel.json","panel.sig"])) |
     {version:.tag_name[1:], notes:((.body // "")[:3000])}' work/latest > work/release
   [ -s work/release ]
@@ -167,7 +172,7 @@ if [ "$action" = install ]; then
   case "$home" in /opt/root|/opt/home/?*) ;; *) exit 1 ;; esac
   case "$home" in *[!A-Za-z0-9_./-]*|*..*) exit 1 ;; esac
   mkdir work/cgi work/backend work/web work/diagnostics
-  expected=$(jq -er --arg a "$arch" '.verifiers[$a] | select(test("^[a-f0-9]{64}$"))' work/package)
+  expected=$(jq -er --arg a "$arch" '.verifiers[$a] | select(type == "string" and length == 64 and (explode | all((. >= 48 and . <= 57) or (. >= 97 and . <= 102))))' work/package)
   failure=network
   fetch "https://github.com/$repo/releases/download/v$target/verify-$arch.gz" 2097152 work/verify.gz
   failure=signature

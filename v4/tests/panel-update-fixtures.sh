@@ -2,6 +2,10 @@
 # All destinations and network requests are redirected into a disposable tree.
 set -eu
 worker=$(dirname "$0")/../panel/backend/panel-update.sh
+if grep -Eq '(test|match|capture|sub|gsub|scan|splits)[[:space:]]*\(' "$worker"; then
+  echo 'Entware jq lacks Oniguruma' >&2
+  exit 1
+fi
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 cp "$worker" "$root/template"
@@ -23,7 +27,7 @@ openssl genrsa -out private 2048 2>/dev/null
 key=$(openssl rsa -in private -pubout 2>/dev/null | base64 | tr -d '\r\n')
 jq -r '.layout[]' package > layout
 ver=$(jq -r .version package)
-jq --arg dir "$root" -r '.layout[] | sub("/opt/";$dir+"/opt/")' package > local-layout
+jq --arg dir "$root" -r '.layout[] | split("/opt/") | join($dir+"/opt/")' package > local-layout
 jq -n --arg ver "$ver" '{tag_name:("v"+$ver),body:"test",draft:false,prerelease:false,assets:[{name:"panel.json"},{name:"panel.sig"}]}' > latest
 sed -e 's/^PATH=.*/PATH=$PATH/' -e "s|/opt/share/|$root/opt/share/|g;s|/opt/var/|$root/opt/var/|g" -e "s|/tmp/adguard|$root/adguard|g" \
     -e "s|__PUBLIC_KEY__|$key|" -e 's/__BIND__/192.0.2.1/' template |
@@ -74,6 +78,14 @@ sh update panel-install | tail -n +4 | jq -e '.error=="denied"' >/dev/null
 sh update panel-health | tail -n +4 | grep -qx 4.0.1
 sh update tick
 sh update panel-status | tail -n +4 | jq -e --arg v "$ver" '.release.version==$v and .current=="4.0.1"' >/dev/null
+cp latest good-latest
+for bad in v04.1.1 v4.1 v4.1.1-beta v4.1.1.1 v4.1.1000000 v4.1.+1 v4..1; do
+  jq --arg bad "$bad" '.tag_name=$bad' good-latest > latest
+  if sh update check; then exit 1; fi
+  grep -qx metadata "$dir/status"
+done
+mv good-latest latest
+sh update check
 mv latest hidden-latest
 sh update tick
 mv hidden-latest latest
