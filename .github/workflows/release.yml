@@ -2,14 +2,26 @@ name: Publish AdguardUI
 on:
   push:
     tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing stable tag to publish
+        required: true
+        type: string
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 permissions:
   contents: read
 jobs:
   verify:
     runs-on: windows-latest
     steps:
+      - shell: pwsh
+        run: |
+          if ($env:RELEASE_TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Invalid release tag' }
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           persist-credentials: false
       - shell: pwsh
         working-directory: v4
@@ -29,11 +41,12 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           persist-credentials: false
       - name: Build and simulate upgrade
         run: |
           set -eu
-          pwsh -File v4/build-release.ps1 -Tag "$GITHUB_REF_NAME" -OutputDirectory dist
+          pwsh -File v4/build-release.ps1 -Tag "$RELEASE_TAG" -OutputDirectory dist
           sh v4/tests/panel-update-fixtures.sh dist/panel.json
       - name: Sign and verify
         env:
@@ -46,4 +59,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/panel.json dist/panel.sig dist/verify-*.gz "dist/AdguardUI-$GITHUB_REF_NAME.zip" --verify-tag --title "AdguardUI $GITHUB_REF_NAME" --notes-file dist/notes.md
+          gh release create "$RELEASE_TAG" dist/panel.json dist/panel.sig dist/verify-*.gz "dist/AdguardUI-$RELEASE_TAG.zip" --verify-tag --title "AdguardUI $RELEASE_TAG" --notes-file dist/notes.md
