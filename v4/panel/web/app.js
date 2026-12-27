@@ -76,6 +76,9 @@ function renderUpdateNotice() {
   const failed = state.updateStatus?.result === 'error';
   el.cliUpdateNotice.classList.toggle('hidden', !available && !running);
    el.cliUpdateMessage.textContent = running ? (state.updateStatus?.message || 'Обновление CLI выполняется…') : failed ? `Обновление не завершено: ${state.updateStatus.message || 'ошибка'}. ${state.updateStatus.backup ? `Резервная копия: ${state.updateStatus.backup}.` : ''} ${state.updateStatus.log_file ? `Файловый журнал: ${state.updateStatus.log_file}` : ''}` : `Доступна новая версия AdGuard VPN CLI: ${state.updateNotice?.version || ''}`;
+  if (failed && state.updateStatus.message?.startsWith('Недостаточно места:')) {
+    el.cliUpdateMessage.textContent += ' Освободить место можно в разделе «Диагностика».';
+  }
   el.btnCliUpdate.disabled = state.busy || !available || running;
 }
 function setUpdateNotice(notice) { state.updateNotice = notice?.version ? notice : null; renderUpdateNotice(); }
@@ -595,7 +598,50 @@ async function refreshDiagnosticsJournal({ silent = false } = {}) {
     if (!silent) showToast(error.message, 'error-toast', 3200);
   }
 }
-el.btnDiagnostics.addEventListener('click', () => { el.diagnosticsModal.classList.remove('hidden'); el.btnCloseDiagnostics.focus(); refreshDiagnosticsJournal(); });
+el.btnDiagnostics.addEventListener('click', () => { refreshStorage(); el.diagnosticsModal.classList.remove('hidden'); el.btnCloseDiagnostics.focus(); refreshDiagnosticsJournal(); });
+let storageLoading = false;
+function formatStorage(kib) {
+  return kib < 1024 ? kib + ' КиБ' : (kib / 1024).toLocaleString('ru-RU', {maximumFractionDigits:2}) + ' МиБ';
+}
+async function refreshStorage(action = 'storage') {
+  if (storageLoading) return;
+  const info = q('storageInfo'), meter = q('storageMeter'), estimate = q('storageEstimate');
+  const clean = q('storageClean'), drop = q('storageDrop'), refresh = q('storageRefresh');
+  if (action === 'clean' && !confirm('Удалить старые архивы, лишние копии планировщика и ротированные журналы VPN? Если нужны журналы, сначала скачайте их. Активные журналы и версия для отката сохранятся.')) return;
+  if (action === 'drop-previous' && !confirm('Удалить резервную копию панели ' + drop.dataset.version + '? Вернуться к этой версии из панели будет невозможно.')) return;
+  storageLoading = true;
+  clean.disabled = drop.disabled = refresh.disabled = true;
+  info.textContent = action === 'storage' ? 'Получаем данные…' : 'Освобождаем место…';
+  estimate.textContent = '';
+  meter.classList.add('hidden');
+  drop.classList.add('hidden');
+  try {
+    const response = await fetch(API_URL + '?panel-' + action, {
+      method:'POST', cache:'no-store', signal:AbortSignal.timeout(60000),
+      headers:{'X-Panel-Update':'1','X-Panel-Version':drop.dataset.version || ''}
+    });
+    const data = await response.json();
+    if (data.error === 'busy') { info.textContent = 'Идёт другая операция. Обновите данные позже.'; return; }
+    if (!response.ok || !(data.total > 0) || !(data.free >= 0)) throw new Error();
+    info.textContent = 'Свободно ' + formatStorage(data.free) + ' из ' + formatStorage(data.total);
+    if (action !== 'storage') info.textContent += ' · Освобождено ' + formatStorage(data.freed);
+    meter.max = data.total;
+    meter.value = data.total - data.free;
+    meter.classList.remove('hidden');
+    estimate.textContent = data.candidates ? 'Файлы для очистки ≈ ' + formatStorage(data.candidates) : 'Нет файлов для очистки';
+    clean.disabled = !data.candidates;
+    drop.dataset.version = data.previous;
+    drop.textContent = 'Удалить копию ' + data.previous;
+    drop.classList.toggle('hidden', !data.previous);
+    drop.disabled = false;
+  } catch {
+    info.textContent = 'Не удалось подтвердить состояние хранилища. Обновите данные.';
+  } finally { storageLoading = refresh.disabled = false; }
+}
+q('storageClean').addEventListener('click', () => refreshStorage('clean'));
+q('storageDrop').addEventListener('click', () => refreshStorage('drop-previous'));
+q('storageRefresh').addEventListener('click', () => refreshStorage());
+q('storageFromUpdate').addEventListener('click', () => { closeVersionHistory(); el.btnDiagnostics.click(); });
 function closeDiagnostics() { el.diagnosticsModal.classList.add('hidden'); el.btnDiagnostics.focus(); }
 el.btnCloseDiagnostics.addEventListener('click', closeDiagnostics);
 el.diagnosticsModal.querySelector('[data-close-diagnostics]').addEventListener('click', closeDiagnostics);
@@ -744,12 +790,15 @@ el.btnClearFilter.addEventListener('click', () => { el.filterInput.value = ''; s
 el.activityDay.addEventListener('change', () => { refreshActivity().catch((error) => showToast(error.message, 'error-toast', 3200)); });
 el.btnLoadMoreActivity.addEventListener('click', () => loadMoreActivity().catch((error) => showToast(error.message, 'error-toast', 3200)));
 el.btnDownloadActivity.addEventListener('click', async () => {
+  el.btnDownloadActivity.disabled = true;
   try {
     const day = el.activityDay.value || localDay();
-    const response = await fetch(API_URL, { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ action:'journal.download', date:day }) });
+    const response = await fetch(API_URL, { method:'POST', headers:{ 'Content-Type':'application/json', 'X-Panel-Journal':'1' }, body:JSON.stringify({ action:'journal.download', date:day }) });
     if (!response.ok) throw new Error(`Не удалось скачать журнал (HTTP ${response.status})`);
-    const url = URL.createObjectURL(await response.blob()); const link = document.createElement('a'); link.href = url; link.download = `adguard-vpn-full-${day}.jsonl`; link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 60000);
-  } catch (error) { showToast(error.message, 'error-toast', 3200); }
+    if (!response.headers.get('Content-Type')?.startsWith('application/gzip')) throw new Error('Не удалось получить архив журналов. Проверьте наличие журналов и утилит tar и gzip.');
+    const url = URL.createObjectURL(await response.blob()); const link = document.createElement('a'); link.href = url; link.download = `adguard-vpn-full-${day}.tar.gz`; link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (error) { showToast(error.message, 'error-toast', 4200); }
+  finally { el.btnDownloadActivity.disabled = false; }
 });
 el.btnClearActivity.addEventListener('click', () => {
   if (!window.confirm('Удалить историю на странице? Подробный файловый журнал CLI сохранится. Это действие нельзя отменить.')) return;
@@ -865,6 +914,7 @@ function setupPanelUpdates() {
         const time = new Date(Number(data.api_reset) * 1000).toLocaleString('ru-RU');
         message.textContent += (data.status === 'limited' ? ' Следующая проверка ' : ' Проверено через GitHub Releases. Повторный доступ к API ожидается ') + time + '.';
       }
+      q('storageFromUpdate').classList.toggle('hidden', data.status !== 'space');
       install.hidden = !available;
       install.dataset.version = latest || '';
       rollback.hidden = !data.previous;

@@ -11,7 +11,7 @@ trap cleanup_test EXIT HUP INT TERM
 mkdir -p "$TEST_ROOT/state" "$TEST_ROOT/bin"
 API="$TEST_ROOT/adguard-vpn-api.cgi"
 URL_HELPER="$TEST_ROOT/exclusions-url.sh"
-sed '1c\#!/usr/bin/env sh' "$API_SOURCE" > "$API"
+sed -e '1c\#!/usr/bin/env sh' -e 's|^export HOME=.*|export HOME="$PANEL_STATE_DIR/profile"|' "$API_SOURCE" > "$API"
 sed '1c\#!/usr/bin/env sh' "$URL_HELPER_SOURCE" > "$URL_HELPER"
 chmod 755 "$API"
 cat > "$TEST_ROOT/bin/adguardvpn-cli" <<'EOF'
@@ -67,11 +67,28 @@ grep -F '{not valid json' "$download" >/dev/null
 cli_journal="$TEST_ROOT/state/cli-$today.jsonl"
 printf '%s\n' '{"kind":"update","event":"started","job_id":"test-update","timestamp_ms":26}' '{"kind":"cli","action":"cli.update","stdout":"complete output","stderr":"","timestamp_ms":27}' > "$cli_journal"
 full_download="$TEST_ROOT/full-download.out"
+export HTTP_X_PANEL_JOURNAL=1 HTTP_ORIGIN=http://router HTTP_HOST=router
+logs=$PANEL_STATE_DIR/profile/.local/share/adguardvpn-cli
+mkdir -p "$logs"
+echo native > "$logs/app.log"
+echo rotated > "$logs/tunnel.log.2"
+echo sensitive > "$logs/credentials"
+echo sensitive > "$logs/app.log.1.keep"
+case "$(uname)" in MINGW*|MSYS*) ;; *) ln -s credentials "$logs/app.log.3";; esac
+unpack() {
+  offset=$(head -n 5 "$full_download" | wc -c)
+  tail -c "+$((offset+1))" "$full_download" > "$TEST_ROOT/archive.tgz"
+  tar -xOzf "$TEST_ROOT/archive.tgz" > "$full_download"
+  grep -qx native "$full_download"
+  grep -qx rotated "$full_download"
+  ! grep -q sensitive "$full_download"
+}
 body='{"action":"journal.download"}'
 CONTENT_LENGTH="${#body}" REQUEST_METHOD=POST "$API" <<EOF > "$full_download"
 $body
 EOF
-grep -F 'Content-Disposition: attachment; filename="adguard-vpn-full-' "$full_download" >/dev/null
+head -n 2 "$full_download" | grep -F 'Content-Disposition: attachment; filename="adguard-vpn-full-' >/dev/null
+unpack
 grep -F '"timestamp_ms":25' "$full_download" >/dev/null
 grep -F '"job_id":"test-update"' "$full_download" >/dev/null
 grep -F '"stdout":"complete output"' "$full_download" >/dev/null
@@ -102,6 +119,7 @@ body='{"action":"journal.download"}'
 CONTENT_LENGTH="${#body}" REQUEST_METHOD=POST "$API" <<EOF > "$full_download"
 $body
 EOF
+unpack
 grep -F '"label":"event-4"' "$full_download" >/dev/null
 grep -F '"timestamp_ms":540' "$full_download" >/dev/null
 grep -F '{not valid json' "$full_download" >/dev/null

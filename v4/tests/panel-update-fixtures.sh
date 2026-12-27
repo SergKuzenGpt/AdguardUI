@@ -82,6 +82,25 @@ chmod +x bin/curl
 state=opt/var/adguard-vpn-panel
 dir=$state/self-update
 echo keep > "$state/settings.json"
+storage() {
+  REQUEST_METHOD=POST HTTP_HOST=192.0.2.1:8088 HTTP_ORIGIN=http://192.0.2.1:8088 HTTP_X_PANEL_UPDATE=1 HTTP_X_PANEL_VERSION="${2:-}" sh update "$1" | tail -n +4
+}
+logs=$root/profile/.local/share/adguardvpn-cli
+mkdir -p "$logs"
+echo active > "$logs/app.log"
+echo rotated > "$logs/app.log.1"
+echo unrelated > "$logs/app.log.bak"
+sh update panel-clean | tail -n +4 | jq -e '.error=="denied"' >/dev/null
+storage panel-storage | jq -e '.candidates==1 and .total>0 and .free>=0' >/dev/null
+test -f "$logs/app.log.1"
+mkdir "$state/cli-update.lock"
+storage panel-clean | jq -e '.error=="busy"' >/dev/null
+rmdir "$state/cli-update.lock"
+storage panel-clean | jq -e '.candidates==0 and .freed>=0' >/dev/null
+test ! -f "$logs/app.log.1"
+test -f "$logs/app.log.bak"
+test -f "$logs/app.log"
+echo old > "$logs/tunnel.log.2"
 sh update panel-install | tail -n +4 | jq -e '.error=="denied"' >/dev/null
 sh update panel-health | tail -n +4 | grep -qx 4.2.0
 # A newer release supersedes an earlier offer without installing it.
@@ -142,6 +161,7 @@ grep -qx invalid "$dir/status"
 echo x >> panel.json
 if sh update install "$ver" 2>/dev/null; then exit 1; fi
 grep -qx signature "$dir/status"
+test ! -f "$logs/tunnel.log.2"
 cp valid panel.json
 cp verify.gz original.gz
 echo x >> verify.gz
@@ -176,4 +196,11 @@ grep -q '^# successor' "$state/panel-update.sh"
 grep -q '^export HOME=/opt/root' opt/share/www/cgi-bin/vpn.cgi
 grep -qx keep "$state/settings.json"
 [ ! -d "$dir/work" ] && [ ! -d "$dir/saved" ] && [ ! -f "$dir/pending" ] || exit 1
+storage panel-storage | jq -e --arg v "$ver" '.previous==$v' >/dev/null
+storage panel-clean | jq -e --arg v "$ver" '.previous==$v' >/dev/null
+storage panel-drop-previous 9.9.9 >/dev/null
+test -f "$dir/previous/checksums"
+storage panel-drop-previous "$ver" | jq -e '.previous==""' >/dev/null
+test ! -d "$dir/previous"
+grep -qx keep "$state/settings.json"
 echo 'Panel update fixtures passed'

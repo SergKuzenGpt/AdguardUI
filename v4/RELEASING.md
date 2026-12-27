@@ -51,6 +51,7 @@ git push origin refs/tags/v4.1.0
 out=$(mktemp -d)
 pwsh -File v4/build-release.ps1 -Tag "v$(cat v4/VERSION)" -OutputDirectory "$out"
 sh v4/tests/cleanup-fixtures.sh
+sh v4/tests/activity-pagination-fixtures.sh
 sh v4/tests/resource-archive-fixtures.sh
 sh v4/tests/cli-transaction-fixtures.sh
 sh v4/tests/update-status-fixtures.sh

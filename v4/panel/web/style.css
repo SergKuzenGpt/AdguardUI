@@ -584,6 +584,10 @@ input[type="range"] { width: 100%; height: 4px; padding: 0; border: 0; border-ra
 .modal { position: fixed; inset: 0; z-index: 10000; display: grid; place-items: center; padding: 14px; }
 .modal-backdrop { position: absolute; inset: 0; background: var(--modal-backdrop); backdrop-filter: blur(5px); }
 .modal-content { position: relative; width: min(900px, 100%); max-height: calc(100vh - 28px); overflow: auto; padding: 14px 16px; border: 1px solid var(--modal-border); border-radius: 12px; background: linear-gradient(160deg, var(--modal-top), var(--modal-bottom)); box-shadow: var(--shadow), inset 0 1px 0 var(--modal-inset); }
+.storage-section { color: var(--text-soft); font-size: 13px; }
+.storage-section progress { display: block; width: 100%; height: 9px; margin: 8px 0; accent-color: var(--primary-bright); }
+.storage-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#storageEstimate { flex: 1 1 145px; }
 .diagnostics-content { width: min(720px, 100%); }
 .version-history-content { width: min(640px, 100%); }
 .modal-header { position: sticky; top: -14px; z-index: 4; margin: -14px -16px 12px; padding: 14px 16px 10px; background: linear-gradient(180deg, var(--modal-header) 75%, var(--modal-header-clear)); }
@@ -738,10 +742,10 @@ input[type="range"] { width: 100%; height: 4px; padding: 0; border: 0; border-ra
   .modal-content { max-height: calc(100vh - 16px); padding: 12px; border-radius: 10px; }
   .modal-header { top: -12px; margin: -12px -12px 10px; padding: 12px 12px 9px; }
   .section-toolbar { align-items: flex-start; }
-  .journal-header { display: grid; }
-  .journal-actions { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
+  .journal-header { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .journal-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
   .journal-actions .activity-day { grid-column: 1 / -1; width: 100%; }
-  .journal-actions button { width: 100%; }
+  .journal-actions button { width: 100%; min-width: 0; white-space: normal; }
   .journal-list { max-height: calc(100vh - 330px); }
   .health-item { align-items: flex-start; font-size: 12px; }
   .health-item span:last-child { text-align: right; }

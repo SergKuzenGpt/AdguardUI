@@ -10,7 +10,7 @@ export XDG_DATA_HOME="$HOME/.local/share"
 export XDG_CACHE_HOME="$HOME/.cache"
 
 case "${QUERY_STRING:-}" in
-  panel-status|panel-install|panel-rollback|panel-check)
+  panel-status|panel-install|panel-rollback|panel-check|panel-storage|panel-clean|panel-drop-previous)
     exec /opt/bin/sh /opt/var/adguard-vpn-panel/panel-update.sh "$QUERY_STRING" ;;
 esac
 [ "${QUERY_STRING:-}" = panel-health ] || [ ! -f /opt/var/adguard-vpn-panel/self-update/pending ] || { printf 'Status: 503 Service Unavailable\r\n\r\n'; exit 0; }
@@ -473,14 +473,33 @@ send_activity_download() {
 
 send_full_journal_download() {
   day="$1"
-  activity_file="$(activity_file_for_day "$day")"
-  cli_file="$STATE_DIR/cli-$day.jsonl"
-  printf 'Content-Type: application/x-ndjson; charset=utf-8\r\n'
-  printf 'Content-Disposition: attachment; filename="adguard-vpn-full-%s.jsonl"\r\n' "$day"
+  [ "${HTTP_X_PANEL_JOURNAL:-}" = 1 ] &&
+    [ "${HTTP_ORIGIN:-}" = "http://${HTTP_HOST:-}" ] ||
+    error_json "$ACTION" DENIED 'Open diagnostics from the panel' '' null 0 false
+  command -v tar >/dev/null && command -v gzip >/dev/null ||
+    error_json "$ACTION" DEPENDENCY_MISSING 'tar or gzip unavailable' '' null 0 false
+  set --
+  # One tar stream, no profile traversal and no temporary copy on the router.
+  for dir in "$STATE_DIR" "$XDG_DATA_HOME/adguardvpn-cli"; do
+    [ -d "$dir" ] && [ "$(cd "$dir" && pwd -P)" = "$dir" ] || continue
+    for file in "$dir/activity-$day.jsonl" "$dir/cli-$day.jsonl" "$dir/app.log" "$dir/tunnel.log" "$dir"/app.log.* "$dir"/tunnel.log.*; do
+      [ -f "$file" ] && [ ! -L "$file" ] || continue
+      case "${file##*/}" in
+        activity-*|cli-*) [ "$dir" = "$STATE_DIR" ] || continue ;;
+        app.log|tunnel.log) [ "$dir" != "$STATE_DIR" ] || continue ;;
+        *) [ "$dir" != "$STATE_DIR" ] || continue
+           case "${file##*.}" in ''|*[!0-9]*) continue;; esac ;;
+      esac
+      set -- "$@" "./${file#/}"
+    done
+  done
+  [ "$#" -gt 0 ] || error_json "$ACTION" EMPTY 'No journals available' '' null 0 false
+  cd / || exit 1
+  printf 'Content-Type: application/gzip\r\n'
+  printf 'Content-Disposition: attachment; filename="adguard-vpn-full-%s.tar.gz"\r\n' "$day"
   printf 'Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n'
-  [ ! -f "$activity_file" ] || cat "$activity_file"
-  [ ! -f "$cli_file" ] || cat "$cli_file"
-  exit 0
+  tar -czf - "$@"
+  exit $?
 }
 
 acquire_lock() {
@@ -1001,6 +1020,12 @@ if [ "$ACTION" = cli.update.status ]; then
   reconcile_cli_notice
   ok_json "$ACTION" "$(update_status_data)"
 fi
+case "$ACTION" in
+  journal.download)
+    day="$(activity_day_from_request)" || error_json "$ACTION" INVALID_DATE 'Invalid journal date' 'Use YYYY-MM-DD.' null 0 false
+    send_full_journal_download "$day"
+    ;;
+esac
 require_prerequisites
 
 case "$ACTION" in
@@ -1158,10 +1183,6 @@ case "$ACTION" in
   activity.download)
     day="$(activity_day_from_request)" || error_json "$ACTION" INVALID_DATE 'Invalid journal date' 'Use YYYY-MM-DD.' null 0 false
     send_activity_download "$day"
-    ;;
-  journal.download)
-    day="$(activity_day_from_request)" || error_json "$ACTION" INVALID_DATE 'Invalid journal date' 'Use YYYY-MM-DD.' null 0 false
-    send_full_journal_download "$day"
     ;;
   activity.days)
     new_data_file

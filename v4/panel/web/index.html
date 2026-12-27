@@ -121,6 +121,16 @@
           <div class="section-toolbar"><h3>Готовность панели</h3><button id="btnRefreshHealth" class="btn btn-primary btn-compact"><svg class="icon"><use href="#icon-activity"></use></svg><span class="btn-label">Проверить</span></button></div>
           <div id="healthStatus" class="health-status">Проверка ещё не запускалась.</div>
         </section>
+        <section class="modal-section storage-section">
+          <div class="section-toolbar"><h3>Хранилище Entware</h3><button id="storageRefresh" class="btn btn-secondary btn-compact">Обновить</button></div>
+          <div id="storageInfo" role="status">Получаем данные…</div>
+          <progress id="storageMeter" class="hidden" aria-label="Занято на накопителе"></progress>
+          <div class="storage-actions">
+            <span id="storageEstimate"></span>
+            <button id="storageClean" class="btn btn-secondary btn-compact" disabled>Очистить</button>
+            <button id="storageDrop" class="btn btn-danger btn-compact hidden"></button>
+          </div>
+        </section>
         <section class="modal-section journal-section">
           <div class="section-toolbar journal-header"><h3>Журнал CLI</h3><div class="journal-actions"><select id="activityDay" class="activity-day" aria-label="Дата журнала"></select><button id="btnDownloadActivity" class="btn btn-secondary btn-compact"><svg class="icon"><use href="#icon-download"></use></svg><span class="btn-label">Скачать полный журнал</span></button><button id="btnClearActivity" class="btn btn-danger btn-compact"><svg class="icon"><use href="#icon-trash"></use></svg><span class="btn-label">Очистить историю</span></button></div></div>
           <ul id="recentActions" class="recent-actions journal-list"><li class="recent-empty">Действий пока нет</li></ul>
@@ -135,6 +145,7 @@
         <header class="modal-header"><h2 id="versionHistoryTitle" class="modal-title">Версия и история изменений</h2><button id="btnCloseVersionHistory" class="btn btn-secondary icon-btn" type="button" aria-label="Закрыть"><svg class="icon"><use href="#icon-close"></use></svg></button></header>
         <section id="panelUpdate" class="panel-update">
           <strong id="panelUpdateTitle">Обновление панели</strong>
+          <button id="storageFromUpdate" class="btn btn-secondary btn-compact hidden">Освободить место</button>
           <div id="panelUpdateMessage" role="status">Получаем сведения…</div>
           <div id="panelUpdateNotes"></div>
           <div class="panel-update-actions">

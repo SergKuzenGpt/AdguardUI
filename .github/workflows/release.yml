@@ -48,6 +48,7 @@ jobs:
           set -eu
           pwsh -File v4/build-release.ps1 -Tag "$RELEASE_TAG" -OutputDirectory dist
           sh v4/tests/cleanup-fixtures.sh
+          sh v4/tests/activity-pagination-fixtures.sh
           sh v4/tests/resource-archive-fixtures.sh
           sh v4/tests/cli-transaction-fixtures.sh
           sh v4/tests/update-status-fixtures.sh

@@ -70,15 +70,24 @@
     echo 'ERROR: update or list lock present. Cleanup cancelled.' >&2
     exit 8
   fi
+  cleanup_mode=clean
   # BEGIN historical cleanup
   removed=0
+  candidate_kb=0
   discard() {
     [ -f "$1" ] && [ ! -L "$1" ] || return 0
-    rm -f "$1"
+    if [ "$cleanup_mode" = preview ]; then
+      size=$(wc -c < "$1" | awk '{print int(($1+1023)/1024)}')
+      candidate_kb=$((candidate_kb+size))
+    else
+      rm -f "$1"
+    fi
     removed=$((removed + 1))
   }
-  echo 'Installer cleanup: space before (KiB)'
-  df -k /opt
+  if [ "$cleanup_mode" != preview ]; then
+    echo 'Installer cleanup: space before (KiB)'
+    df -k /opt
+  fi
   for v in v1 v2; do
     for file in /opt/var/adguard-vpn-panel-"$v"-backups/panel-"$v"-*.tgz; do
       [ -f "$file" ] || continue
@@ -109,9 +118,9 @@
           backup|backup-check|old-version|new-version|before-status|after-status|before-general|before-selective|after-general|after-selective|update|reconnect|restored-status|recovery-status|recovery-connect|recovery-check) discard "$file";;
         esac
       done
-      rmdir "$job" 2>/dev/null || true
+      [ "$cleanup_mode" = preview ] || rmdir "$job" 2>/dev/null || true
     done
-    rmdir "$day" 2>/dev/null || true
+    [ "$cleanup_mode" = preview ] || rmdir "$day" 2>/dev/null || true
   done
   # Only the selected profile, never follow a link through a parent.
   if [ -n "${CLI_HOME:-}" ]; then

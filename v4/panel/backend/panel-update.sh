@@ -22,6 +22,69 @@ deadline() {
   case "$value" in ''|*[!0-9]*|???????????*) return 1;; esac
   [ "$value" -gt "$now" ] && [ "$value" -le "$((now+$2))" ]
 }
+profile_home() (
+  home=$(sed -n 's/^export HOME=//p' /opt/share/www/cgi-bin/vpn.cgi)
+  case "$home" in /opt/root|/opt/home/?*) ;; *) exit 1 ;; esac
+  case "$home" in *[!A-Za-z0-9_./-]*|*..*) exit 1 ;; esac
+  printf '%s\n' "$home"
+)
+
+storage_usage() {
+  df -k "$state" | awk 'END {
+    if (NF<5 || $(NF-4)!~/^[0-9]+$/ || $(NF-2)!~/^[0-9]+$/ || $(NF-4)+0<=0) exit 1
+    print $(NF-4),$(NF-2)
+  }'
+}
+
+storage_task() (
+  set -eu
+  gate=/tmp/adguard-vpn-panel.lock
+  mkdir "$gate" 2>/dev/null || { echo '{"error":"busy"}'; exit 1; }
+  trap 'rmdir "$gate" 2>/dev/null || true' EXIT
+  trap 'exit 1' HUP TERM INT
+  if [ -f pending ] || [ -d "$state/cli-update.lock" ] || [ -d "$state/exclusions/lock" ] ||
+     { [ "$1" != install ] && [ -d lock ]; }; then
+    echo '{"error":"busy"}'; exit 1
+  fi
+  before=$(storage_usage)
+  before=${before##* }
+  if [ "$1" = panel-drop-previous ]; then
+    for sub in backend web cgi diagnostics; do [ ! -L "previous/$sub" ] || exit 1; done
+    [ -d previous ] && [ ! -L previous ] && [ ! -L previous/web ] &&
+      [ -f previous/checksums ] && [ ! -L previous/checksums ] &&
+      [ -n "${HTTP_X_PANEL_VERSION:-}" ] &&
+      [ "$(version previous/web)" = "$HTTP_X_PANEL_VERSION" ] || exit 1
+    # Delete only known components of this confirmed rollback snapshot.
+    printf '%s\n' "$layout" | while read -r name mode path; do
+      case "$name" in backend/*|web/*|cgi/*|diagnostics/*) ;; *) exit 1;; esac
+      [ ! -L "previous/${name%%/*}" ] || exit 1
+      rm -f "previous/$name"
+    done
+    rm -f previous/checksums previous/verify
+    for sub in backend web cgi diagnostics; do rmdir "previous/$sub" 2>/dev/null || true; done
+    rmdir previous 2>/dev/null || true
+  fi
+  home=$(profile_home)
+  current=$state
+  CLI_HOME=$home
+  for path in /opt/var "$state" "$state/cli-update-backups" "$state/cli-update-raw" /opt/var/adguard-vpn-panel-v1-backups /opt/var/adguard-vpn-panel-v2-backups "$current-backups"; do
+    [ ! -L "$path" ] || exit 1
+  done
+  cleanup_mode=preview
+  case "$1" in install|panel-clean) cleanup_mode=clean;; esac
+  {
+    :
+    # __PANEL_CLEANUP__
+  } >/dev/null
+  [ "$1" != install ] || exit 0
+  [ "$1" = panel-storage ] || sync
+  usage=$(storage_usage)
+  previous_version=$(version previous/web 2>/dev/null || true)
+  jq -cn --arg previous "$previous_version" --argjson before "$before" \
+    --argjson total "${usage% *}" --argjson free "${usage##* }" --argjson candidates "$candidate_kb" \
+    '{total:$total,free:$free,candidates:$candidates,previous:$previous,freed:([0,$free-$before]|max)}'
+)
+
 action=$1
 now=$(date +%s)
 case "$action" in
@@ -40,13 +103,18 @@ case "$action" in
       --argjson busy "$busy" --argjson release "$(cat release 2>/dev/null || echo null)" \
       '{api_reset:$reset,cooldown:$cooldown,current:$current, previous:$previous, status:$status, checked:$checked, busy:$busy, release:$release}'
     exit ;;
-  panel-install|panel-rollback|panel-check)
+  panel-install|panel-rollback|panel-check|panel-storage|panel-clean|panel-drop-previous)
     headers
     if [ "${REQUEST_METHOD:-}" != POST ] || [ "${HTTP_ORIGIN:-}" != "http://$host" ] ||
        [ "${HTTP_HOST:-}" != "$host" ] || [ "${HTTP_X_PANEL_UPDATE:-}" != 1 ]; then
       echo '{"error":"denied"}'; exit
     fi
     if [ -d lock ] || [ -f pending ]; then echo '{"error":"busy"}'; exit; fi
+    case "$action" in
+      panel-storage|panel-clean|panel-drop-previous)
+        storage_task "$action"
+        exit ;;
+    esac
     /opt/bin/sh "$0" "${action#panel-}" "${HTTP_X_PANEL_VERSION:-}" </dev/null >/dev/null 2>&1 &
     echo '{"accepted":true}'
     exit ;;
@@ -126,8 +194,20 @@ if [ "$action" = tick ] && [ -f next ] && [ "$now" -lt "$(cat next)" ]; then
   exit 0
 fi
 rm -rf work saved
-mkdir work
 current=$(version "$web")
+if [ "$action" = install ]; then
+  failure=invalid
+  [ -n "$key" ]
+  target=$(jq -er --arg old "$current" '
+    def parts: split(".") | map(tonumber);
+    .version | select((parts) > ($old|parts))' release)
+  [ "$target" = "${2:-}" ]
+  failure=busy
+  storage_task install >/dev/null
+  failure=space
+  home=$(profile_home)
+fi
+mkdir work
 fetch() {
   curl -q -fsSL --proto '=https' --proto-redir '=https' --max-redirs 5 \
     --connect-timeout 20 --retry 2 --retry-max-time 360 --max-time 180 --max-filesize "$2" -o "$3" "$1"
@@ -216,12 +296,6 @@ space_for() {
 space_for . 0
 mkdir -p saved/cgi saved/backend saved/web saved/diagnostics
 if [ "$action" = install ]; then
-  failure=invalid
-  [ -n "$key" ]
-  target=$(jq -er --arg old "$current" '
-    def parts: split(".") | map(tonumber);
-    .version | select((parts) > ($old|parts))' release)
-  [ "$target" = "${2:-}" ]
   url="https://github.com/$repo/releases/download/v$target/panel"
   failure=network
   fetch "$url.sig" 1024 work/sig
@@ -236,22 +310,6 @@ if [ "$action" = install ]; then
   jq -e --arg v "$target" --rawfile paths layout '
     .format==1 and .version==$v and ((.layout|join("\n"))+"\n"==$paths)
     and (.files|keys)==(.layout|map(split(" ")[0])|map(select(.!="backend/panel-verify"))|sort)' work/package >/dev/null
-  home=$(sed -n 's/^export HOME=//p' /opt/share/www/cgi-bin/vpn.cgi)
-  case "$home" in /opt/root|/opt/home/?*) ;; *) exit 1 ;; esac
-  case "$home" in *[!A-Za-z0-9_./-]*|*..*) exit 1 ;; esac
-  # Use the same allowlist as SSH, under the operation gate, before staging.
-  failure=busy
-  (
-    mkdir /tmp/adguard-vpn-panel.lock || exit 1
-    trap 'rmdir /tmp/adguard-vpn-panel.lock' EXIT
-    [ ! -d "$state/cli-update.lock" ] && [ ! -d "$state/exclusions/lock" ] || exit 1
-    current=$state
-    CLI_HOME=$home
-    for path in /opt/var "$state" "$state/cli-update-backups" "$state/cli-update-raw" /opt/var/adguard-vpn-panel-v1-backups /opt/var/adguard-vpn-panel-v2-backups "$current-backups"; do
-      [ ! -L "$path" ] || exit 1
-    done
-    # __PANEL_CLEANUP__
-  )
   failure=invalid
   mkdir work/cgi work/backend work/web work/diagnostics
   expected=$(jq -er --arg a "$arch" '.verifiers[$a] | select(type == "string" and length == 64 and (explode | all((. >= 48 and . <= 57) or (. >= 97 and . <= 102))))' work/package)
