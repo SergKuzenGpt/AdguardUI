@@ -14,10 +14,13 @@ const q = id => {
 };
 const calls = [], notices = [], storage = new Map();
 let visibleHistory = false, toastBusy = false;
-const document = {hidden:true, addEventListener(name, fn){ this[name] = fn; }};
+const dialog = q('panelNotice');
+dialog.showModal = () => { dialog.open = true; notices.push(q('panelNoticeVersion').textContent); };
+dialog.close = () => { dialog.open = false; };
+const document = {hidden:true, querySelector:()=>null, addEventListener(name, fn){ this[name] = fn; }};
 let response = {current:'4.1.0', previous:'4.0.1', release:{version:'4.10.0', notes:'<img onerror=alert()>'}};
 const context = {
-  q, document, showToast: (...args) => notices.push(args),
+  q, document,
   localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},
   el:{btnVersionHistory:q('btnVersionHistory'),
     versionHistoryModal:{classList:{contains:()=>!visibleHistory}},
@@ -34,7 +37,13 @@ const idle = () => new Promise(resolve=>setImmediate(resolve));
   document.hidden=false;
   document.visibilitychange();
   assert.equal(notices.length,1);
-  assert.match(notices[0][0],/обновление.*«Версия»/);
+  assert.equal(notices[0],'4.10.0');
+  assert.equal(storage.size,0);
+  document.visibilitychange();
+  assert.equal(dialog.open,true);
+  q('dismissNotice').click();
+  assert.equal(dialog.open,false);
+  assert.equal(storage.get('adguard-panel.last-announced-version'),'4.10.0');
   assert.equal(calls.length,1);
   await context.poll();
   vm.runInNewContext('setupPanelUpdates()',context);
@@ -69,6 +78,7 @@ const idle = () => new Promise(resolve=>setImmediate(resolve));
   assert.equal(q('panelInstall').hidden,false);
   assert.match(q('panelUpdateMessage').textContent,/GitHub Releases/);
   assert.equal(notices.length,2);
+  q('dismissNotice').click();
   visibleHistory=true;
   response.release.version='4.2.2';
   await context.poll();

@@ -1,5 +1,5 @@
 const API_URL = '/cgi-bin/vpn.cgi';
-const PANEL_VERSION = '4.3.0';
+const PANEL_VERSION = '4.3.1';
 const q = (id) => document.getElementById(id);
 
 const countryTranslations = { Ukraine:'Украина', Lithuania:'Литва', Moldova:'Молдова', Estonia:'Эстония', Poland:'Польша', Sweden:'Швеция', Romania:'Румыния', Czechia:'Чехия', Denmark:'Дания', Austria:'Австрия', Latvia:'Латвия', Russia:'Россия', Slovakia:'Словакия', Bulgaria:'Болгария', Croatia:'Хорватия', Germany:'Германия', Belgium:'Бельгия', Italy:'Италия', Switzerland:'Швейцария', 'United Kingdom':'Великобритания', France:'Франция', Netherlands:'Нидерланды', Finland:'Финляндия', Kazakhstan:'Казахстан', Spain:'Испания', Norway:'Норвегия', Luxembourg:'Люксембург', Ireland:'Ирландия', Serbia:'Сербия', Egypt:'Египет', Hungary:'Венгрия', Greece:'Греция', Turkey:'Турция', Portugal:'Португалия', Iceland:'Исландия', Cyprus:'Кипр', Israel:'Израиль', 'United States':'США', Canada:'Канада', Nepal:'Непал', Nigeria:'Нигерия', UAE:'ОАЭ', Mexico:'Мексика', China:'Китай', 'South Korea':'Южная Корея', Colombia:'Колумбия', Thailand:'Таиланд', Taiwan:'Тайвань', Singapore:'Сингапур', Vietnam:'Вьетнам', Cambodia:'Камбоджа', 'South Africa':'ЮАР', Philippines:'Филиппины', India:'Индия', Chile:'Чили', Brazil:'Бразилия', Indonesia:'Индонезия', Argentina:'Аргентина', Japan:'Япония', 'Hong Kong':'Гонконг', 'New Zealand':'Новая Зеландия', Peru:'Перу', Australia:'Австралия' };
@@ -859,20 +859,38 @@ function setupPanelUpdates() {
   let timer, loading = false;
   let pendingVersion = '', announcedVersion = '';
   const noticeKey = 'adguard-panel.last-announced-version';
+  const notice = q('panelNotice');
+  function acknowledge(version) {
+    announcedVersion = version;
+    try { localStorage.setItem(noticeKey, version); } catch { /* Once per page. */ }
+  }
+  function dismiss() {
+    acknowledge(q('panelNoticeVersion').textContent);
+    notice.close();
+  }
+  q('dismissNotice').addEventListener('click', dismiss);
+  notice.addEventListener('cancel', event => { event.preventDefault(); dismiss(); });
+  q('viewNotice').addEventListener('click', () => {
+    dismiss();
+    el.btnVersionHistory.click();
+  });
   function announceUpdate() {
     const version = pendingVersion;
+    if (notice.open) {
+      if (version) q('panelNoticeVersion').textContent = version;
+      return;
+    }
     if (!version || document.hidden || version === announcedVersion) return;
-    const historyOpen = !el.versionHistoryModal.classList.contains('hidden');
-    if (!historyOpen && !el.toast.classList.contains('hidden')) return;
     try {
       if (localStorage.getItem(noticeKey) === version) {
         announcedVersion = version;
         return;
       }
     } catch { /* Storage may be disabled. */ }
-    if (!historyOpen) showToast('Доступно обновление панели. Откройте раздел «Версия».', 'info', 5500);
-    announcedVersion = version;
-    try { localStorage.setItem(noticeKey, version); } catch { /* Once per page. */ }
+    if (!el.versionHistoryModal.classList.contains('hidden')) return acknowledge(version);
+    if (document.querySelector('.modal:not(.hidden)') || !el.toast.classList.contains('hidden')) return;
+    q('panelNoticeVersion').textContent = version;
+    notice.showModal();
   }
   document.addEventListener('visibilitychange', announceUpdate);
   async function refresh(action = 'status', version = '') {
