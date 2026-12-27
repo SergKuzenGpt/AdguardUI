@@ -1,5 +1,5 @@
 const API_URL = '/cgi-bin/vpn.cgi';
-const PANEL_VERSION = '4.2.0';
+const PANEL_VERSION = '4.2.1';
 const q = (id) => document.getElementById(id);
 
 const countryTranslations = { Ukraine:'Украина', Lithuania:'Литва', Moldova:'Молдова', Estonia:'Эстония', Poland:'Польша', Sweden:'Швеция', Romania:'Румыния', Czechia:'Чехия', Denmark:'Дания', Austria:'Австрия', Latvia:'Латвия', Russia:'Россия', Slovakia:'Словакия', Bulgaria:'Болгария', Croatia:'Хорватия', Germany:'Германия', Belgium:'Бельгия', Italy:'Италия', Switzerland:'Швейцария', 'United Kingdom':'Великобритания', France:'Франция', Netherlands:'Нидерланды', Finland:'Финляндия', Kazakhstan:'Казахстан', Spain:'Испания', Norway:'Норвегия', Luxembourg:'Люксембург', Ireland:'Ирландия', Serbia:'Сербия', Egypt:'Египет', Hungary:'Венгрия', Greece:'Греция', Turkey:'Турция', Portugal:'Португалия', Iceland:'Исландия', Cyprus:'Кипр', Israel:'Израиль', 'United States':'США', Canada:'Канада', Nepal:'Непал', Nigeria:'Нигерия', UAE:'ОАЭ', Mexico:'Мексика', China:'Китай', 'South Korea':'Южная Корея', Colombia:'Колумбия', Thailand:'Таиланд', Taiwan:'Тайвань', Singapore:'Сингапур', Vietnam:'Вьетнам', Cambodia:'Камбоджа', 'South Africa':'ЮАР', Philippines:'Филиппины', India:'Индия', Chile:'Чили', Brazil:'Бразилия', Indonesia:'Индонезия', Argentina:'Аргентина', Japan:'Япония', 'Hong Kong':'Гонконг', 'New Zealand':'Новая Зеландия', Peru:'Перу', Australia:'Австралия' };
@@ -796,6 +796,7 @@ function setupPanelUpdates() {
     restored: 'Установка прервана. Рабочая версия восстановлена.',
     recovery: 'Восстановление не завершено. Планировщик повторит попытку.',
     interrupted: 'Операция прервана. Повторите попытку.',
+    limited: 'Лимит GitHub API исчерпан. Резервная проверка не удалась.',
     network: 'Не удалось получить релиз. Проверьте доступ к GitHub и сертификаты.',
     metadata: 'GitHub ответил, но данные релиза не удалось обработать. Проверьте версию и файлы выпуска.',
     no_key: 'Ключ проверки отсутствует. Повторите установку с открытым ключом релиза.',
@@ -812,7 +813,7 @@ function setupPanelUpdates() {
     loading = true;
     clearTimeout(timer);
     buttons.forEach(b => b.disabled = true);
-    let delay = 60000;
+    let delay = 60000, cooldown = 0;
     try {
       const post = action !== 'status';
       const response = await fetch(API_URL + '?panel-' + action, {
@@ -839,6 +840,13 @@ function setupPanelUpdates() {
             day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false
           })
         : 'Ожидается первая проверка.');
+      cooldown = Number(data.cooldown) * 1000 - Date.now();
+      if (cooldown > 0 && cooldown <= 60000) delay = Math.min(delay, cooldown + 250);
+      else cooldown = 0;
+      if (data.api_reset && ['checked','limited'].includes(data.status)) {
+        const time = new Date(Number(data.api_reset) * 1000).toLocaleString('ru-RU');
+        message.textContent += (data.status === 'limited' ? ' Следующая проверка ' : ' Проверено через GitHub Releases. Повторный доступ к API ожидается ') + time + '.';
+      }
       install.hidden = !available;
       install.dataset.version = latest || '';
       rollback.hidden = !data.previous;
@@ -850,6 +858,7 @@ function setupPanelUpdates() {
     } finally {
       loading = false;
       buttons.forEach(b => b.disabled = delay === 1800);
+      if (cooldown > 0) check.disabled = true;
       timer = setTimeout(refresh, delay);
     }
   }

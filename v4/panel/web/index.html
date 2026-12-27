@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AdGuard VPN Panel v4.2.0</title>
+  <title>AdGuard VPN Panel v4.2.1</title>
   <link id="favicon" rel="icon" href="/vpn-panel/favicon.ico" sizes="any">
   <script>try{const cb=Date.now(),r=document.documentElement,s=JSON.parse(localStorage.getItem('adguardVpnPanelAppearance')??localStorage.getItem('adguardVpnPanelV2Appearance')),m=innerWidth<=640,d=m?s?.mobile:s?.desktop,t=['night','day'].includes(s?.theme)?s.theme:'evening';r.dataset.theme=t;r.style.setProperty('--poster-url',`url("/vpn-panel/assets/anime-poster.webp?v=${cb}")`);document.querySelector('#favicon').href=`/vpn-panel/favicon.ico?v=${cb}`;if(d){const p=Math.min(.9,Math.max(0,Number(d.panelOpacity)||0)),x=(.9-p)/.9,b={evening:[.22,.18],night:[.18,.15],day:[.055,.04]}[t][m?1:0];r.style.setProperty('--panel-opacity',p);r.style.setProperty('--panel-surface-opacity',(.12+p*(.78/.9)).toFixed(3));r.style.setProperty('--page-overlay-opacity',Math.min(1,.1+p).toFixed(3));r.style.setProperty('--poster-current-opacity',(b+(1-b)*x).toFixed(3));r.style.setProperty('--bg-size',d.bgSize+'%');r.style.setProperty('--bg-pos-x',d.bgPosX+'%');r.style.setProperty('--bg-pos-y',d.bgPosY+'%')}}catch(e){document.documentElement.dataset.theme='evening'}</script>
-  <link rel="stylesheet" href="/vpn-panel/style.css?v=4.2.0">
+  <link rel="stylesheet" href="/vpn-panel/style.css?v=4.2.1">
 </head>
 <body>
   <svg class="icon-sprite" aria-hidden="true">
@@ -31,7 +31,7 @@
 
   <main class="app">
     <header class="app-header">
-      <div class="brand"><svg class="brand-icon"><use href="#icon-shield"></use></svg><h1>AdGuard VPN Panel v4.2.0</h1></div>
+      <div class="brand"><svg class="brand-icon"><use href="#icon-shield"></use></svg><h1>AdGuard VPN Panel v4.2.1</h1></div>
       <div class="header-actions">
         <button id="btnVersionHistory" class="btn btn-secondary btn-compact" type="button"><span class="btn-label">Версия</span></button>
         <button id="btnLogin" class="btn btn-secondary btn-compact" disabled title="Станет доступна, если CLI сообщит, что требуется вход."><svg class="icon"><use href="#icon-login"></use></svg><span class="btn-label">Войти</span></button>
@@ -185,6 +185,6 @@
       </section>
     </div>
   </main>
-  <script src="/vpn-panel/app.js?v=4.2.0"></script>
+  <script src="/vpn-panel/app.js?v=4.2.1"></script>
 </body>
 </html>

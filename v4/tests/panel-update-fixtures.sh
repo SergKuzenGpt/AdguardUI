@@ -59,7 +59,14 @@ set -eu
 while [ $# -gt 0 ]; do
   case "$1" in
     -o) shift; out=$1 ;;
-    */latest) src=latest ;;
+    -D) shift; headers=$1 ;;
+    https://api.github.com/*/latest)
+      echo api >> "$TEST_ROOT/calls"
+      if [ -f "$TEST_ROOT/limit" ]; then cp "$TEST_ROOT/limit" "$headers"; exit 22; fi
+      src=latest ;;
+    https://github.com/*/latest)
+      echo redirect >> "$TEST_ROOT/calls"
+      cp "$TEST_ROOT/redirect" "$out"; exit ;;
     */panel.json) src=panel.json ;;
     */verify-amd64.gz) src=verify.gz ;;
     */panel.sig) src=panel.sig ;;
@@ -82,10 +89,41 @@ sh update panel-status | tail -n +4 | jq -e --arg v "$ver" '.release.version==$v
 cp latest good-latest
 for bad in v04.1.1 v4.1 v4.1.1-beta v4.1.1.1 v4.1.1000000 v4.1.+1 v4..1; do
   jq --arg bad "$bad" '.tag_name=$bad' good-latest > latest
+  rm -f "$dir/cooldown"
   if sh update check; then exit 1; fi
   grep -qx metadata "$dir/status"
 done
 mv good-latest latest
+rm -f "$dir/cooldown"
+reset=$(($(date +%s)+600))
+printf 'HTTP/2 403\r\nX-RateLimit-Remaining: 0\r\nx-ratelimit-reset: %s\r\n' "$reset" > limit
+printf 'HTTP/2 302\r\nLocation: https://github.com/SergKuzenGpt/AdguardUI/releases/tag/v%s\r\n' "$ver" > redirect
+: > calls
+sh update check
+sh update check
+sh update tick
+[ "$(cat "$dir/api-reset")" = "$reset" ]
+[ "$(wc -l < calls)" -eq 2 ]
+jq -e --arg v "$ver" '.version==$v and .source=="redirect"' "$dir/release" >/dev/null
+for bad in "https://example.org/releases/tag/v9.0.0" "https://github.com/SergKuzenGpt/AdguardUI/releases/tag/v1.0.1-beta"; do
+  rm -f "$dir/cooldown"
+  printf 'HTTP/2 302\nlocation: %s\n' "$bad" > redirect
+  if sh update check; then exit 1; fi
+  grep -qx limited "$dir/status"
+  [ "$(cat "$dir/next")" = "$reset" ]
+done
+[ "$(grep -c api calls)" -eq 1 ]
+echo 1 > "$dir/api-reset"
+rm -f "$dir/cooldown"
+printf 'HTTP/2 403\n' > limit
+if sh update check; then exit 1; fi
+grep -qx network "$dir/status"
+rm -f "$dir/cooldown"
+printf 'HTTP/2 429\nRetry-After: 120\n' > limit
+if sh update check; then exit 1; fi
+grep -qx limited "$dir/status"
+[ "$(cat "$dir/api-reset")" -gt "$(date +%s)" ]
+rm -f "$dir/cooldown" "$dir/api-reset" limit
 sh update check
 mv latest hidden-latest
 sh update tick
