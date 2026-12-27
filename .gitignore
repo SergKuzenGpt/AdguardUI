@@ -1,0 +1,26 @@
+# Local archives and generated release directories
+*.zip
+*.rar
+/release-[0-9]*/
+/release-v[0-9]*/
+/dist/
+/v[0-9]*/release-[0-9]*/
+/v[0-9]*/dist/
+
+# Local diagnostics. Keep scripts and test fixtures visible.
+/diagnostics/local/
+/diagnostics/raw/
+/diagnostics/exports/
+/v[0-9]*/diagnostics/local/
+*.pcap
+*.pcapng
+*.har
+*.log
+*.jsonl
+
+# Editor and build scratch files
+*.tmp
+*.swp
+*~
+.DS_Store
+Thumbs.db
