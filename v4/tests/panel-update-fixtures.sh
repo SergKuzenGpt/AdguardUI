@@ -51,7 +51,7 @@ while read -r name mode path; do
     backend/panel-update.sh) cp update "$path"; continue ;;
   esac
   jq -r --arg name "$name" '.files[$name]' package > encoded
-  base64 -d < encoded | sed "s/$ver/4.0.1/g;s|__CLI_HOME__|/opt/root|g" > "$path"
+  base64 -d < encoded | sed "s/$ver/4.2.0/g;s|__CLI_HOME__|/opt/root|g" > "$path"
 done < local-layout
 cat > bin/curl <<'SH'
 #!/bin/sh
@@ -83,9 +83,18 @@ state=opt/var/adguard-vpn-panel
 dir=$state/self-update
 echo keep > "$state/settings.json"
 sh update panel-install | tail -n +4 | jq -e '.error=="denied"' >/dev/null
-sh update panel-health | tail -n +4 | grep -qx 4.0.1
+sh update panel-health | tail -n +4 | grep -qx 4.2.0
+# A newer release supersedes an earlier offer without installing it.
+cp latest newest
+jq '.tag_name="v4.2.1"' newest > latest
 sh update tick
-sh update panel-status | tail -n +4 | jq -e --arg v "$ver" '.release.version==$v and .current=="4.0.1"' >/dev/null
+sh update panel-status | tail -n +4 | jq -e '.release.version=="4.2.1" and .current=="4.2.0"' >/dev/null
+mv newest latest
+rm -f "$dir/cooldown"
+sh update check
+if sh update install 4.2.1; then exit 1; fi
+grep -qx invalid "$dir/status"
+sh update panel-status | tail -n +4 | jq -e --arg v "$ver" '.release.version==$v and .current=="4.2.0"' >/dev/null
 cp latest good-latest
 for bad in v04.1.1 v4.1 v4.1.1-beta v4.1.1.1 v4.1.1000000 v4.1.+1 v4..1; do
   jq --arg bad "$bad" '.tag_name=$bad' good-latest > latest
@@ -128,7 +137,7 @@ sh update check
 mv latest hidden-latest
 sh update tick
 mv hidden-latest latest
-if sh update install 4.0.1; then exit 1; fi
+if sh update install 4.2.0; then exit 1; fi
 grep -qx invalid "$dir/status"
 echo x >> panel.json
 if sh update install "$ver" 2>/dev/null; then exit 1; fi
@@ -145,15 +154,15 @@ grep -qx restored "$dir/status"
 rm fail
 sh update install "$ver"
 grep -q '^export HOME=/opt/root' opt/share/www/cgi-bin/vpn.cgi
-sh update panel-status | tail -n +4 | jq -e --arg v "$ver" '.previous=="4.0.1" and .current==$v' >/dev/null
+sh update panel-status | tail -n +4 | jq -e --arg v "$ver" '.previous=="4.2.0" and .current==$v' >/dev/null
 grep -q '^# successor' "$state/panel-update.sh"
 cp "$dir/previous/web/app.js" original-js
 echo tamper >> "$dir/previous/web/app.js"
-if sh "$state/panel-update.sh" rollback 4.0.1; then exit 1; fi
+if sh "$state/panel-update.sh" rollback 4.2.0; then exit 1; fi
 grep -qx invalid "$dir/status"
 cp original-js "$dir/previous/web/app.js"
-sh "$state/panel-update.sh" rollback 4.0.1
-sh update panel-status | tail -n +4 | jq -e --arg v "$ver" '.previous==$v and .current=="4.0.1"' >/dev/null
+sh "$state/panel-update.sh" rollback 4.2.0
+sh update panel-status | tail -n +4 | jq -e --arg v "$ver" '.previous==$v and .current=="4.2.0"' >/dev/null
 cp -R "$dir/previous" "$dir/saved"
 mkdir "$dir/lock"
 echo $$ > "$dir/lock/pid"
