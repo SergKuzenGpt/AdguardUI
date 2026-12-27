@@ -12,10 +12,16 @@ const q = id => {
     addEventListener(_, cb){ this.click = cb; }
   };
 };
-const calls = [];
+const calls = [], notices = [], storage = new Map();
+let visibleHistory = false, toastBusy = false;
+const document = {hidden:true, addEventListener(name, fn){ this[name] = fn; }};
 let response = {current:'4.1.0', previous:'4.0.1', release:{version:'4.10.0', notes:'<img onerror=alert()>'}};
 const context = {
-  q, el:{btnVersionHistory:q('btnVersionHistory')}, API_URL:'/cgi-bin/vpn.cgi',
+  q, document, showToast: (...args) => notices.push(args),
+  localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},
+  el:{btnVersionHistory:q('btnVersionHistory'),
+    versionHistoryModal:{classList:{contains:()=>!visibleHistory}},
+    toast:{classList:{contains:()=>!toastBusy}}}, API_URL:'/cgi-bin/vpn.cgi',
   PANEL_VERSION:'4.1.0', confirm:()=>true, AbortSignal,
   setTimeout(cb){ context.poll = cb; }, clearTimeout(){},
   fetch: async (url, opts) => { calls.push({url, opts}); return {json:async()=>response}; }
@@ -24,6 +30,16 @@ vm.runInNewContext(app.slice(app.indexOf('function setupPanelUpdates()'),app.las
 const idle = () => new Promise(resolve=>setImmediate(resolve));
 (async()=>{
   await idle();
+  assert.equal(notices.length,0);
+  document.hidden=false;
+  document.visibilitychange();
+  assert.equal(notices.length,1);
+  assert.match(notices[0][0],/обновление.*«Версия»/);
+  assert.equal(calls.length,1);
+  await context.poll();
+  vm.runInNewContext('setupPanelUpdates()',context);
+  await idle();
+  assert.equal(notices.length,1);
   assert.equal(q('panelUpdateNotes').textContent,response.release.notes);
   assert.equal(q('panelInstall').hidden,false);
   assert.equal(q('panelRollback').hidden,false);
@@ -52,5 +68,21 @@ const idle = () => new Promise(resolve=>setImmediate(resolve));
   assert.equal(q('panelCheck').disabled,false);
   assert.equal(q('panelInstall').hidden,false);
   assert.match(q('panelUpdateMessage').textContent,/GitHub Releases/);
+  assert.equal(notices.length,2);
+  visibleHistory=true;
+  response.release.version='4.2.2';
+  await context.poll();
+  visibleHistory=false;
+  await context.poll();
+  assert.equal(notices.length,2);
+  response.release.version='4.2.3';
+  toastBusy=true;
+  await context.poll();
+  assert.equal(notices.length,2);
+  toastBusy=false;
+  context.localStorage.getItem=context.localStorage.setItem=()=>{throw Error('disabled')};
+  await context.poll();
+  await context.poll();
+  assert.equal(notices.length,3);
   console.log('Panel update UI fixtures passed');
 })().catch(err=>{ console.error(err); process.exitCode=1; });

@@ -808,6 +808,24 @@ function setupPanelUpdates() {
     denied: 'Откройте панель по IP-адресу роутера на порту 8088.'
   };
   let timer, loading = false;
+  let pendingVersion = '', announcedVersion = '';
+  const noticeKey = 'adguard-panel.last-announced-version';
+  function announceUpdate() {
+    const version = pendingVersion;
+    if (!version || document.hidden || version === announcedVersion) return;
+    const historyOpen = !el.versionHistoryModal.classList.contains('hidden');
+    if (!historyOpen && !el.toast.classList.contains('hidden')) return;
+    try {
+      if (localStorage.getItem(noticeKey) === version) {
+        announcedVersion = version;
+        return;
+      }
+    } catch { /* Storage may be disabled. */ }
+    if (!historyOpen) showToast('Доступно обновление панели. Откройте раздел «Версия».', 'info', 5500);
+    announcedVersion = version;
+    try { localStorage.setItem(noticeKey, version); } catch { /* Once per page. */ }
+  }
+  document.addEventListener('visibilitychange', announceUpdate);
   async function refresh(action = 'status', version = '') {
     if (loading) return;
     loading = true;
@@ -851,6 +869,8 @@ function setupPanelUpdates() {
       install.dataset.version = latest || '';
       rollback.hidden = !data.previous;
       rollback.dataset.version = data.previous;
+      pendingVersion = available ? latest : '';
+      announceUpdate();
       rollback.textContent = 'Вернуть ' + data.previous;
     } catch {
       message.textContent = 'Нет ответа от панели. Повторяем запрос…';
