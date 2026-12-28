@@ -19,7 +19,7 @@ assert.match(version, /^\d+\.\d+\.\d+$/, 'VERSION must use SemVer');
 assert.equal(history.releases[0].version, version);
 assert.match(app, new RegExp("const PANEL_VERSION = '" + escapedVersion + "';"));
 assert.match(html, new RegExp('<title>AdGuard VPN Panel v' + escapedVersion + '</title>'));
-assert.match(html, new RegExp('<h1>AdGuard VPN Panel v' + escapedVersion + '</h1>'));
+assert.match(html, new RegExp('<h1>Панель управления v' + escapedVersion + '</h1>'));
 assert.match(html, new RegExp('style\\.css\\?v=' + escapedVersion));
 assert.match(html, new RegExp('app\\.js\\?v=' + escapedVersion));
 assert.match(changelog, new RegExp('^## ' + escapedVersion + ' —', 'm'));
@@ -35,7 +35,7 @@ const context = { PANEL_VERSION:version, escapeHtml:(value) => String(value ?? '
 vm.createContext(context);
 vm.runInContext(app.slice(start, end) + '\nglobalThis.versionHistoryMarkup = versionHistoryMarkup;', context);
 const markup = context.versionHistoryMarkup(history);
-assert.match(markup, new RegExp('Текущая версия: v' + escapedVersion));
+assert.match(markup, new RegExp('Версия панели управления: v' + escapedVersion));
 assert.match(markup, /v1 — первая версия панели/);
 assert.match(markup, /История изменений/);
 assert.equal(markup.split('v' + version + '<').length - 1, 1);

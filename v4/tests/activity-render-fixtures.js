@@ -36,6 +36,10 @@ const renderContext = {
   rawCliOutput: () => '',
 };
 vm.createContext(renderContext);
+vm.runInContext(app.slice(app.indexOf('function vpnMessage'), app.indexOf('function renderUpdateNotice')), renderContext);
+assert.equal(renderContext.vpnUpdateMessage({result:'running', message:'Обновляем AdGuard VPN CLI'}), 'Обновляем AdGuard VPN');
+assert.match(renderContext.vpnUpdateMessage({result:'success', message:'CLI обновлён; версия, списки и VPN проверены'}), /^AdGuard VPN обновлён\./);
+assert.match(renderContext.vpnUpdateMessage({result:'error', message:'Недостаточно места: 1 КиБ'}), /обновление AdGuard VPN.*Недостаточно места/);
 vm.runInContext(app.slice(start, renderEnd), renderContext);
 renderContext.renderRecentPreview();
 assert.match(renderContext.el.recentPreview.innerHTML, /Загружаем действия/);
@@ -43,6 +47,9 @@ assert.doesNotMatch(renderContext.el.recentPreview.innerHTML, /Действий 
 renderContext.state.previewLoaded = true;
 renderContext.renderRecentPreview();
 assert.match(renderContext.el.recentPreview.innerHTML, /Действий пока нет/);
+renderContext.state.previewEvents = [{...preview, label:'Обновление CLI начато'}];
+renderContext.renderRecentPreview();
+assert.match(renderContext.el.recentPreview.innerHTML, /Обновление AdGuard VPN начато/);
 renderContext.state.previewEvents = [preview];
 renderContext.renderRecentPreview();
 const previewMarkup = renderContext.el.recentPreview.innerHTML;

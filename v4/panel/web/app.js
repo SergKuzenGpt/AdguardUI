@@ -1,5 +1,5 @@
 const API_URL = '/cgi-bin/vpn.cgi';
-const PANEL_VERSION = '4.3.1';
+const PANEL_VERSION = '4.3.2';
 const q = (id) => document.getElementById(id);
 
 const countryTranslations = { Ukraine:'Украина', Lithuania:'Литва', Moldova:'Молдова', Estonia:'Эстония', Poland:'Польша', Sweden:'Швеция', Romania:'Румыния', Czechia:'Чехия', Denmark:'Дания', Austria:'Австрия', Latvia:'Латвия', Russia:'Россия', Slovakia:'Словакия', Bulgaria:'Болгария', Croatia:'Хорватия', Germany:'Германия', Belgium:'Бельгия', Italy:'Италия', Switzerland:'Швейцария', 'United Kingdom':'Великобритания', France:'Франция', Netherlands:'Нидерланды', Finland:'Финляндия', Kazakhstan:'Казахстан', Spain:'Испания', Norway:'Норвегия', Luxembourg:'Люксембург', Ireland:'Ирландия', Serbia:'Сербия', Egypt:'Египет', Hungary:'Венгрия', Greece:'Греция', Turkey:'Турция', Portugal:'Португалия', Iceland:'Исландия', Cyprus:'Кипр', Israel:'Израиль', 'United States':'США', Canada:'Канада', Nepal:'Непал', Nigeria:'Нигерия', UAE:'ОАЭ', Mexico:'Мексика', China:'Китай', 'South Korea':'Южная Корея', Colombia:'Колумбия', Thailand:'Таиланд', Taiwan:'Тайвань', Singapore:'Сингапур', Vietnam:'Вьетнам', Cambodia:'Камбоджа', 'South Africa':'ЮАР', Philippines:'Филиппины', India:'Индия', Chile:'Чили', Brazil:'Бразилия', Indonesia:'Индонезия', Argentina:'Аргентина', Japan:'Япония', 'Hong Kong':'Гонконг', 'New Zealand':'Новая Зеландия', Peru:'Перу', Australia:'Австралия' };
@@ -68,14 +68,32 @@ function updateFileName(input, output) { output.textContent = input.files?.[0]?.
 function setAuthRequired(value) {
   state.authRequired = value === true;
   el.btnLogin.disabled = state.busy || state.updateStatus?.result === 'running' || !state.authRequired;
-  el.btnLogin.title = state.authRequired ? 'Требуется вход в AdGuard VPN.' : 'Станет доступна, если CLI сообщит, что требуется вход.';
+  el.btnLogin.title = state.authRequired ? 'Требуется вход в AdGuard VPN.' : 'Кнопка станет доступна, когда потребуется вход в AdGuard VPN.';
+}
+// Saved update and exclusions messages can come from older router versions.
+function vpnMessage(message) {
+  return String(message || '').replace(/\b(?:AdGuard VPN )?CLI\b/g, 'AdGuard VPN')
+    .replace('AdGuard VPN обновлён; версия, списки и VPN проверены', 'AdGuard VPN обновлён. Версия, списки исключений и подключение проверены.')
+    .replace('Откат AdGuard VPN не подтверждён, резерв сохранён', 'Не удалось подтвердить возврат к прежней версии AdGuard VPN. Резервная копия сохранена')
+    .replace('Путь AdGuard VPN неизвестен', 'Не удалось найти AdGuard VPN на роутере');
+}
+function vpnUpdateMessage(status) {
+  const message = vpnMessage(status?.message);
+  if (status?.result === 'error') return ('Не удалось завершить обновление AdGuard VPN. ' + message).trim();
+  if (status?.result === 'success') return message || 'AdGuard VPN обновлён';
+  return message.includes('AdGuard VPN') ? message : ('Обновляем AdGuard VPN. ' + message).trim();
 }
 function renderUpdateNotice() {
   const available = /^\d+(?:\.\d+)+(?:[-+][A-Za-z0-9.-]+)?$/.test(state.updateNotice?.version || '');
   const running = state.updateStatus?.result === 'running';
   const failed = state.updateStatus?.result === 'error';
   el.cliUpdateNotice.classList.toggle('hidden', !available && !running);
-   el.cliUpdateMessage.textContent = running ? (state.updateStatus?.message || 'Обновление CLI выполняется…') : failed ? `Обновление не завершено: ${state.updateStatus.message || 'ошибка'}. ${state.updateStatus.backup ? `Резервная копия: ${state.updateStatus.backup}.` : ''} ${state.updateStatus.log_file ? `Файловый журнал: ${state.updateStatus.log_file}` : ''}` : `Доступна новая версия AdGuard VPN CLI: ${state.updateNotice?.version || ''}`;
+  const status = state.updateStatus;
+  el.cliUpdateMessage.textContent = running || failed
+    ? vpnUpdateMessage(status)
+    : `Доступно обновление AdGuard VPN на роутере до версии ${state.updateNotice?.version || ''}`;
+  if (failed && status.backup) el.cliUpdateMessage.textContent += ` Резервная копия: ${status.backup}.`;
+  if (failed && status.log_file) el.cliUpdateMessage.textContent += ` Журнал: ${status.log_file}`;
   if (failed && state.updateStatus.message?.startsWith('Недостаточно места:')) {
     el.cliUpdateMessage.textContent += ' Освободить место можно в разделе «Диагностика».';
   }
@@ -87,8 +105,8 @@ function renderUpdateStatus(status) {
   state.updateStatus = status || null;
   renderUpdateNotice();
   updateSmartButtons(); renderLocationSelection(); setAuthRequired(state.authRequired);
-  if (previous === 'running' && status?.result === 'success') showToast(status.message || 'CLI обновлён', 'success', 4200);
-  if (previous === 'running' && status?.result === 'error') showToast(status.message || 'Обновление CLI не завершено', 'error-toast', 6000);
+  if (previous === 'running' && status?.result === 'success') showToast(vpnUpdateMessage(status), 'success', 4200);
+  if (previous === 'running' && status?.result === 'error') showToast(vpnUpdateMessage(status), 'error-toast', 6000);
   if (previous === 'running' && (status?.result === 'success' || status?.result === 'error')) refreshVisibleActivity();
 }
 let pollFailures = 0, pollingUpdate = false;
@@ -97,7 +115,7 @@ async function pollCliUpdate() {
   pollingUpdate = true;
   window.clearTimeout(state.updateTimer);
   try { renderUpdateStatus(await api('cli.update.status')); pollFailures = 0; }
-  catch (error) { if (!pollFailures++) showToast(error.message, 'error-toast', 4200); }
+  catch (error) { if (!pollFailures++) showToast('Не удалось проверить ход обновления AdGuard VPN. ' + error.message, 'error-toast', 4200); }
   finally { pollingUpdate = false; }
   if (state.updateStatus?.result === 'running' || (pollFailures && pollFailures <= 3))
     state.updateTimer = window.setTimeout(pollCliUpdate, Math.min(30000, 2500 * 2 ** Math.min(pollFailures,4)));
@@ -134,10 +152,10 @@ function versionHistoryMarkup(history) {
   const displayDate = date => String(date).split('-').reverse().join('.');
   const releaseItems = releases.filter(entry => entry.version !== PANEL_VERSION).map((entry) => `<li class="version-history-item"><h3>v${escapeHtml(entry.version)}<time datetime="${escapeHtml(entry.date)}">${escapeHtml(displayDate(entry.date))}</time></h3><p>${escapeHtml(entry.summary)}</p></li>`).join('');
   const prehistoryItems = prehistory.map((entry) => `<li class="version-history-item"><h3>${escapeHtml(entry.title)}<time datetime="${escapeHtml(entry.date)}">${escapeHtml(displayDate(entry.date))}</time></h3><p>${escapeHtml(entry.summary)}</p></li>`).join('');
-  return `<section class="version-current"><strong>Текущая версия: v${escapeHtml(history?.current_version || PANEL_VERSION)}</strong><span>${escapeHtml(current?.summary || 'История релизов панели.')}</span></section><p class="version-history-label">История изменений</p><ul class="version-history-list">${releaseItems}</ul><p class="version-history-label">Начало проекта</p><ul class="version-history-list">${prehistoryItems}</ul>`;
+  return `<section class="version-current"><strong>Версия панели управления: v${escapeHtml(history?.current_version || PANEL_VERSION)}</strong><span>${escapeHtml(current?.summary || 'История обновлений панели управления.')}</span></section><p class="version-history-label">История изменений</p><ul class="version-history-list">${releaseItems}</ul><p class="version-history-label">Начало проекта</p><ul class="version-history-list">${prehistoryItems}</ul>`;
 }
 function renderVersionHistoryFallback() {
-  el.versionHistory.innerHTML = `<section class="version-current"><strong>Текущая версия: v${PANEL_VERSION}</strong><span>История версий временно недоступна; работа панели не затронута.</span></section><p class="version-history-error">Не удалось загрузить файл истории версий.</p>`;
+  el.versionHistory.innerHTML = `<section class="version-current"><strong>Версия панели управления: v${PANEL_VERSION}</strong><span>Панель управления продолжает работать.</span></section><p class="version-history-error">Не удалось загрузить историю версий панели управления.</p>`;
 }
 async function openVersionHistory() {
   el.versionHistoryModal.classList.remove('hidden');
@@ -169,7 +187,7 @@ function renderRecentPreview() {
   if (!state.previewLoaded) { el.recentPreview.innerHTML = '<li class="recent-empty">Загружаем действия…</li>'; return; }
   if (state.previewError) { el.recentPreview.innerHTML = '<li class="recent-empty">Не удалось загрузить действия</li>'; return; }
   const preview = uniqueActivityEntries(state.previewEvents).slice().sort((left, right) => Number(right.timestamp_ms) - Number(left.timestamp_ms)).slice(0, 3);
-  el.recentPreview.innerHTML = preview.length ? preview.map((item) => { const suffix = item.location ? `: ${locationLabel(item.location)}` : ''; return `<li class="recent-${escapeHtml(item.result || 'success')}"><span class="recent-time">${escapeHtml(new Date(item.timestamp_ms).toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit' }))}</span><span class="recent-text"><strong>${escapeHtml(item.label)}${escapeHtml(suffix)}</strong></span></li>`; }).join('') : '<li class="recent-empty">Действий пока нет</li>';
+  el.recentPreview.innerHTML = preview.length ? preview.map((item) => { const suffix = item.location ? `: ${locationLabel(item.location)}` : ''; return `<li class="recent-${escapeHtml(item.result || 'success')}"><span class="recent-time">${escapeHtml(new Date(item.timestamp_ms).toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit' }))}</span><span class="recent-text"><strong>${escapeHtml(vpnMessage(item.label))}${escapeHtml(suffix)}</strong></span></li>`; }).join('') : '<li class="recent-empty">Действий пока нет</li>';
 }
 function renderRecentActions() {
   const renderCli = (item) => {
@@ -180,14 +198,14 @@ function renderRecentActions() {
   const renderSync = (item) => {
     const detail = Object.fromEntries(Object.entries({ stage:item.stage, job_id:item.job_id, type:item.type, trigger:item.trigger, mode:item.mode, result:item.result, exit_code:item.exit_code, duration_ms:item.duration_ms, bytes:item.bytes, source_lines:item.source_lines, cli_lines:item.cli_lines, add:item.add, remove:item.remove, added:item.added, removed:item.removed, failed:item.failed, mode_errors:item.mode_errors, warnings:item.warnings, command_errors:item.command_errors, batch_size:item.batch_size, stdout:item.stdout, stderr:item.stderr }).filter(([, value]) => value != null && value !== ''));
     const details = Object.keys(detail).length ? `<details class="cli-output"><summary>Детали</summary><pre>${escapeHtml(JSON.stringify(detail, null, 2))}</pre></details>` : '';
-    return `<li class="recent-${escapeHtml(item.result === 'partial' || (item.exit_code != null && Number(item.exit_code) !== 0) ? 'error' : 'success')}"><span class="recent-time">${escapeHtml(new Date(item.timestamp_ms).toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit' }))}</span><span class="recent-text"><strong>${escapeHtml(item.message || 'Синхронизация исключений')}</strong>${item.mode ? ` · ${escapeHtml(modeLabel(item.mode))}` : ''}${item.duration_ms ? ` · ${Math.ceil(Number(item.duration_ms) / 1000)} сек` : ''}${details}</span></li>`;
+    return `<li class="recent-${escapeHtml(item.result === 'partial' || (item.exit_code != null && Number(item.exit_code) !== 0) ? 'error' : 'success')}"><span class="recent-time">${escapeHtml(new Date(item.timestamp_ms).toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit' }))}</span><span class="recent-text"><strong>${escapeHtml(vpnMessage(item.message) || 'Синхронизация исключений')}</strong>${item.mode ? ` · ${escapeHtml(modeLabel(item.mode))}` : ''}${item.duration_ms ? ` · ${Math.ceil(Number(item.duration_ms) / 1000)} сек` : ''}${details}</span></li>`;
   };
-  const renderSyncSummary = (item) => `<li class="recent-${escapeHtml(item.result === 'success' ? 'success' : 'error')}"><span class="recent-time">${escapeHtml(new Date(item.timestamp_ms).toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit' }))}</span><span class="recent-text"><strong>${escapeHtml(item.label)}</strong>${item.trigger ? ` · ${escapeHtml(item.trigger === 'scheduled' ? 'По расписанию' : item.trigger === 'manual' ? 'Вручную' : item.trigger)}` : ''}</span></li>`;
-  const renderCliUpdate = (item) => `<li class="recent-${escapeHtml(item.result === 'error' ? 'error' : 'success')}"><span class="recent-time">${escapeHtml(new Date(item.timestamp_ms).toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit' }))}</span><span class="recent-text"><strong>${escapeHtml(item.label)}</strong>${item.log_file ? `<small> · Файловый журнал: ${escapeHtml(item.log_file)}</small>` : ''}</span></li>`;
+  const renderSyncSummary = (item) => `<li class="recent-${escapeHtml(item.result === 'success' ? 'success' : 'error')}"><span class="recent-time">${escapeHtml(new Date(item.timestamp_ms).toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit' }))}</span><span class="recent-text"><strong>${escapeHtml(vpnMessage(item.label))}</strong>${item.trigger ? ` · ${escapeHtml(item.trigger === 'scheduled' ? 'По расписанию' : item.trigger === 'manual' ? 'Вручную' : item.trigger)}` : ''}</span></li>`;
+  const renderCliUpdate = (item) => `<li class="recent-${escapeHtml(item.result === 'error' ? 'error' : 'success')}"><span class="recent-time">${escapeHtml(new Date(item.timestamp_ms).toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit' }))}</span><span class="recent-text"><strong>${escapeHtml(vpnMessage(item.label))}</strong>${item.log_file ? `<small> · Файловый журнал: ${escapeHtml(item.log_file)}</small>` : ''}</span></li>`;
   const renderScheduler = (item) => {
     const detail = Object.fromEntries(Object.entries({ schedule:item.schedule, previous_schedule:item.previous_schedule, last_scheduled_date:item.last_scheduled_date, decision:item.decision, next_attempt_at:item.next_attempt_at, trigger:item.trigger, daily_guard_reset:item.daily_guard_reset }).filter(([, value]) => value != null && value !== ''));
-    const details = Object.keys(detail).length ? `<details class="cli-output"><summary>Детали scheduler</summary><pre>${escapeHtml(JSON.stringify(detail, null, 2))}</pre></details>` : '';
-    return `<li class="recent-${escapeHtml(item.result === 'error' ? 'error' : 'success')}"><span class="recent-time">${escapeHtml(new Date(item.timestamp_ms).toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit' }))}</span><span class="recent-text"><strong>${escapeHtml(item.label || 'Решение scheduler')}</strong>${details}</span></li>`;
+    const details = Object.keys(detail).length ? `<details class="cli-output"><summary>Детали планировщика</summary><pre>${escapeHtml(JSON.stringify(detail, null, 2))}</pre></details>` : '';
+    return `<li class="recent-${escapeHtml(item.result === 'error' ? 'error' : 'success')}"><span class="recent-time">${escapeHtml(new Date(item.timestamp_ms).toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit' }))}</span><span class="recent-text"><strong>${escapeHtml(item.label || 'Решение планировщика')}</strong>${details}</span></li>`;
   };
   const activityEntries = uniqueActivityEntries(state.journalEntries).slice().sort((left, right) => Number(right.timestamp_ms) - Number(left.timestamp_ms));
   const diagnosticEntries = activityEntries.map((item) => {
@@ -196,12 +214,12 @@ function renderRecentActions() {
     if (item.kind === 'event' && item.event === 'exclusions.sync') return renderSyncSummary(item);
     if (item.kind === 'event' && item.event === 'cli.update') return renderCliUpdate(item);
     if (item.kind === 'event' && (item.event === 'exclusions.scheduler' || item.event === 'exclusions.schedule.save')) return renderScheduler(item);
-    if (item.kind === 'event' && item.event?.startsWith('vpn.recovery.')) return `<li class="recent-${escapeHtml(item.result === 'error' ? 'error' : 'success')}"><span class="recent-time">${escapeHtml(new Date(item.timestamp_ms).toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit' }))}</span><span class="recent-text"><strong>${escapeHtml(item.label || 'Восстановление VPN')}</strong></span></li>`;
+    if (item.kind === 'event' && item.event?.startsWith('vpn.recovery.')) return `<li class="recent-${escapeHtml(item.result === 'error' ? 'error' : 'success')}"><span class="recent-time">${escapeHtml(new Date(item.timestamp_ms).toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit' }))}</span><span class="recent-text"><strong>${escapeHtml(vpnMessage(item.label) || 'Восстановление VPN')}</strong></span></li>`;
     return '';
   }).filter(Boolean);
-  el.recentActions.innerHTML = diagnosticEntries.length ? diagnosticEntries.join('') : '<li class="recent-empty">Запусков CLI пока нет</li>';
+  el.recentActions.innerHTML = diagnosticEntries.length ? diagnosticEntries.join('') : '<li class="recent-empty">В журнале AdGuard VPN пока нет записей</li>';
 }
-const exclusionsPhaseLabels = { queued:'В очереди', starting:'Запуск', downloading:'Загрузка', parsing_source:'Проверка источника', reading_cli:'Чтение CLI', diffing:'Расчёт изменений', adding:'Добавление', removing:'Удаление', retrying_add:'Повтор добавлений', retrying_remove:'Повтор удалений', verifying:'Проверка результата', clearing:'Очистка', mode_complete:'Режим завершён', mode_failed:'Ошибка режима' };
+const exclusionsPhaseLabels = { queued:'В очереди', starting:'Запуск', downloading:'Загрузка', parsing_source:'Проверка источника', reading_cli:'Чтение списка AdGuard VPN', diffing:'Расчёт изменений', adding:'Добавление', removing:'Удаление', retrying_add:'Повтор добавлений', retrying_remove:'Повтор удалений', verifying:'Проверка результата', clearing:'Очистка', mode_complete:'Режим завершён', mode_failed:'Ошибка режима' };
 const formatDateTime = (value) => value ? new Date(value).toLocaleString('ru-RU') : '';
 const exclusionsTriggerLabel = (trigger) => trigger === 'scheduled' ? 'По расписанию' : trigger === 'manual' ? 'Вручную' : trigger === 'legacy' ? 'Предыдущая версия' : '';
 const schedulerDecisionLabels = { awaiting_check:'Ожидание первой проверки cron', waiting_time:'Ожидание установленного времени', already_completed:'Плановый запуск сегодня уже выполнен', deferred_busy:'Worker занят — запуск отложен', start_accepted:'Плановый запуск принят', error:'Ошибка scheduler' };
@@ -223,7 +241,7 @@ function setExclusionsControls(active) {
   const blocked = !!active || state.busy || state.updateStatus?.result === 'running';
   [el.btnExclusionsSync, el.btnClearExclusions, el.btnSaveGeneralUrl, el.btnSaveSelectiveUrl, el.btnSaveExclusionsSchedule].forEach((control) => { control.disabled = blocked; });
   [el.generalExclusionsUrl, el.selectiveExclusionsUrl, el.exclusionsSchedule].forEach((control) => { control.disabled = blocked; });
-  setButtonLabel(el.btnExclusionsSync, active ? (active.state === 'queued' ? 'Запускаем…' : active.type === 'clear' ? 'Очистка…' : 'Обновление…') : 'Обновить сейчас');
+  setButtonLabel(el.btnExclusionsSync, active ? (active.state === 'queued' ? 'Запускаем…' : active.type === 'clear' ? 'Очистка…' : 'Обновление…') : 'Обновить списки');
 }
 function renderExclusionsTask(status) {
   const active = status?.active_job; const last = status?.last_job;
@@ -234,7 +252,7 @@ function renderExclusionsTask(status) {
     const phase = exclusionsPhaseLabels[active.phase] || 'Выполнение'; const mode = active.mode ? modeLabel(active.mode) : '';
     el.exclusionsTaskStatus.classList.add('active');
     el.exclusionsTaskTitle.textContent = active.state === 'queued' ? 'Задача поставлена в очередь' : `${active.type === 'clear' ? 'Очистка' : 'Синхронизация'} выполняется`;
-    el.exclusionsTaskMessage.textContent = [exclusionsTriggerLabel(active.trigger), mode, phase].filter(Boolean).join(' · ') || active.message || '';
+    el.exclusionsTaskMessage.textContent = [exclusionsTriggerLabel(active.trigger), mode, phase].filter(Boolean).join(' · ') || vpnMessage(active.message) || '';
     el.exclusionsTaskStats.textContent = `+${active.added || 0} · −${active.removed || 0} · не применено ${active.failed || 0}${active.mode_errors ? ` · ошибок режимов ${active.mode_errors}` : ''}${active.warnings ? ` · предупреждений ${active.warnings}` : ''}`;
     const total = Number(active.total) || 0; const processed = Math.min(Number(active.processed) || 0, total || 0);
     el.exclusionsProgress.className = `exclusions-progress${total ? '' : ' indeterminate'}`;
@@ -245,9 +263,9 @@ function renderExclusionsTask(status) {
   }
   const success = last.result === 'success';
   el.exclusionsTaskStatus.classList.add(success ? 'success' : 'error');
-  el.exclusionsTaskTitle.textContent = last.type === 'clear' ? (success ? 'Списки CLI очищены' : 'Очистка завершена не полностью') : (success ? 'Списки проверены и актуальны' : last.result === 'interrupted' ? 'Задача была прервана' : 'Синхронизация завершена с несовпадениями');
+  el.exclusionsTaskTitle.textContent = last.type === 'clear' ? (success ? 'Списки исключений AdGuard VPN очищены' : 'Очистка завершена не полностью') : (success ? 'Списки проверены и актуальны' : last.result === 'interrupted' ? 'Задача была прервана' : 'Синхронизация завершена с несовпадениями');
   el.exclusionsTaskStats.textContent = `+${last.added || 0} · −${last.removed || 0} · не применено ${last.failed || 0}${last.mode_errors ? ` · ошибок режимов ${last.mode_errors}` : ''}${last.warnings ? ` · предупреждений ${last.warnings}` : ''}`;
-  el.exclusionsTaskMessage.textContent = [exclusionsTriggerLabel(last.trigger), last.message, formatDateTime(last.finished_at)].filter(Boolean).join(' · ');
+  el.exclusionsTaskMessage.textContent = [exclusionsTriggerLabel(last.trigger), vpnMessage(last.message), formatDateTime(last.finished_at)].filter(Boolean).join(' · ');
   el.exclusionsProgress.className = 'exclusions-progress hidden';
   el.exclusionsProgressBar.style.width = '0';
 }
@@ -267,13 +285,13 @@ function renderExclusionsMode(data, mode) {
     synchronized:['Актуален','ready'],
     mismatch:['Есть несовпадения','error'],
     unverified:['Не удалось проверить','error'],
-    cleared:['CLI очищен','cleared']
+    cleared:['Список очищен','cleared']
   }[modeData.state] || ['Не удалось проверить','error'];
   stateEl.textContent = view[0]; stateEl.classList.add(view[1]);
   const counts = [];
-  if (modeData.state !== 'synchronized' && item.message) counts.push(item.message);
+  if (modeData.state !== 'synchronized' && item.message) counts.push(vpnMessage(item.message));
   if (item.source_lines != null) counts.push(`${item.source_lines} строк в источнике`);
-  if (item.cli_lines_after != null) counts.push(`${item.cli_lines_after} в CLI`);
+  if (item.cli_lines_after != null) counts.push(`${item.cli_lines_after} в AdGuard VPN`);
   counts.push(`+${item.added || 0}`, `−${item.removed || 0}`);
   if (item.failed) counts.push(`не применено ${item.failed}`);
   if (item.warnings) counts.push(`предупреждений ${item.warnings}`);
@@ -342,11 +360,38 @@ function updateSmartButtons() {
 async function api(action, payload = {}, options = {}) {
   const response = await fetch(API_URL, { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ action, ...payload }), keepalive:options.keepalive === true });
   const body = await response.text(); let result;
-  try { result = JSON.parse(body); } catch { throw new Error(`API вернул невалидный JSON (HTTP ${response.status})`); }
+  try { result = JSON.parse(body); } catch { throw new Error(`Не удалось прочитать ответ панели управления (HTTP ${response.status})`); }
   setUpdateNotice(result?.update);
   if (result?.error?.code === 'NOT_LOGGED_IN') setAuthRequired(true);
   if (result?.error?.code === 'LOGIN_NOT_ACTIVE') result.error.message = 'Вход уже не ожидает подтверждения.';
-  if (!response.ok || !result.ok) { const error = new Error(({ CLI_ERROR:'Ошибка команды VPN', CLI_TIMEOUT:'Время ожидания команды VPN истекло', NOT_LOGGED_IN:'Требуется вход в AdGuard VPN. Нажмите «Войти».', LOGIN_START_FAILED:'Не удалось запустить вход в AdGuard VPN.', OPERATION_IN_PROGRESS:'Другая операция VPN ещё выполняется', INVALID_APPEARANCE:'Некорректные настройки оформления', INVALID_ASSET:'Некорректный файл изображения' }[result.error?.code]) || result.error?.message || `Ошибка запроса (HTTP ${response.status})`); error.code = result.error?.code; error.coalesceSince = Number(result.error?.details) || 0; throw error; }
+  if (!response.ok || !result.ok) {
+    const messages = {
+      CLI_NOT_FOUND:'AdGuard VPN недоступен на роутере.',
+      CLI_OUTPUT_UNRECOGNIZED:'Не удалось распознать ответ AdGuard VPN.',
+      UPDATE_UNAVAILABLE:'Нет доступного обновления AdGuard VPN.',
+      UPDATE_STORAGE_UNAVAILABLE:'Проверьте свободное место на роутере.',
+      CLI_ERROR:'AdGuard VPN не смог выполнить команду.',
+      CLI_TIMEOUT:'AdGuard VPN не ответил вовремя.',
+      NOT_LOGGED_IN:'Требуется вход в AdGuard VPN. Нажмите «Войти».',
+      LOGIN_START_FAILED:'Не удалось начать вход в AdGuard VPN.',
+      OPERATION_IN_PROGRESS:'AdGuard VPN ещё выполняет другую операцию.',
+      INTERNAL_ERROR:'Панель управления не смогла выполнить запрос.',
+      DEPENDENCY_MISSING:'На роутере отсутствует компонент, необходимый для работы панели управления.',
+      STORAGE_ERROR:'Панель управления не смогла получить доступ к данным на роутере.',
+      LOCATION_NOT_FOUND:'Локация недоступна. Обновите список локаций.',
+      LOCATION_AMBIGUOUS:'В списке несколько локаций с таким названием. Выберите другую.',
+      INVALID_LOCATION:'Выберите локацию из списка.',
+      INVALID_MODE:'Выберите режим исключений.',
+      INVALID_SCHEDULE:'Проверьте расписание обновления списков.',
+      INVALID_URL:'Проверьте адрес списка исключений.',
+      INVALID_APPEARANCE:'Проверьте настройки оформления.',
+      INVALID_ASSET:'Проверьте формат и размер изображения.'
+    };
+    const error = new Error(messages[result.error?.code] || vpnMessage(result.error?.message) || `Ошибка запроса (HTTP ${response.status})`);
+    error.code = result.error?.code;
+    error.coalesceSince = Number(result.error?.details) || 0;
+    throw error;
+  }
   return result.data;
 }
 function activeAppearanceDevice() { return window.innerWidth <= 640 ? 'mobile' : 'desktop'; }
@@ -502,7 +547,7 @@ async function backgroundApi(action) {
   let coalesceSince = 0;
   for (const delay of [0, 1000, 2000, 4000, 8000, 16000, 16000, 16000, 16000]) {
     if (delay) await wait(delay);
-    if (state.busy) { lastError = new Error('Другая операция VPN ещё выполняется'); lastError.code = 'OPERATION_IN_PROGRESS'; continue; }
+    if (state.busy) { lastError = new Error('AdGuard VPN ещё выполняет другую операцию.'); lastError.code = 'OPERATION_IN_PROGRESS'; continue; }
     try { return await api(action, { background:true, ...(coalesceSince ? { coalesce_since:coalesceSince } : {}) }); }
     catch (error) { if (error.code !== 'OPERATION_IN_PROGRESS') throw error; lastError = error; if (!coalesceSince) coalesceSince = error.coalesceSince; }
   }
@@ -608,7 +653,7 @@ async function refreshStorage(action = 'storage') {
   const info = q('storageInfo'), meter = q('storageMeter'), estimate = q('storageEstimate');
   const clean = q('storageClean'), drop = q('storageDrop'), refresh = q('storageRefresh');
   if (action === 'clean' && !confirm('Удалить старые архивы, лишние копии планировщика и ротированные журналы VPN? Если нужны журналы, сначала скачайте их. Активные журналы и версия для отката сохранятся.')) return;
-  if (action === 'drop-previous' && !confirm('Удалить резервную копию панели ' + drop.dataset.version + '? Вернуться к этой версии из панели будет невозможно.')) return;
+  if (action === 'drop-previous' && !confirm('Удалить резервную копию панели управления ' + drop.dataset.version + '? Вернуться к этой версии из панели будет невозможно.')) return;
   storageLoading = true;
   clean.disabled = drop.disabled = refresh.disabled = true;
   info.textContent = action === 'storage' ? 'Получаем данные…' : 'Освобождаем место…';
@@ -654,7 +699,7 @@ document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && 
 function closeCliUpdate() { el.cliUpdateModal.classList.add('hidden'); el.btnCliUpdate.focus(); }
 el.btnCliUpdate.addEventListener('click', () => {
   if (!state.updateNotice?.version || state.updateStatus?.result === 'running') return;
-  el.cliUpdateConfirmText.textContent = `Установить AdGuard VPN CLI ${state.updateNotice.version}? Перед обновлением панель временно сохранит исполняемый файл CLI и оба списка в памяти роутера. После установки она проверит результат и при необходимости восстановит подключение.`;
+  el.cliUpdateConfirmText.textContent = `Обновить AdGuard VPN на роутере до версии ${state.updateNotice.version}? Версия панели управления не изменится. Перед установкой панель временно сохранит копию приложения и оба списка исключений. Затем проверит результат и при необходимости восстановит подключение.`;
   el.cliUpdateModal.classList.remove('hidden'); el.btnConfirmCliUpdate.focus();
 });
 el.btnCloseCliUpdate.addEventListener('click', closeCliUpdate);
@@ -666,9 +711,9 @@ el.btnConfirmCliUpdate.addEventListener('click', async () => {
   try {
     await api('cli.update.start');
     closeCliUpdate();
-    renderUpdateStatus({ result:'running', message:'Обновление CLI запускается…' });
+    renderUpdateStatus({ result:'running', message:'Запускаем обновление AdGuard VPN…' });
     await pollCliUpdate();
-  } catch (error) { showToast(error.message, 'error-toast', 5000); }
+  } catch (error) { showToast('Не удалось запустить обновление AdGuard VPN. ' + error.message, 'error-toast', 5000); }
   finally { el.btnConfirmCliUpdate.disabled = false; }
 });
 function closeExclusions() { el.exclusionsModal.classList.add('hidden'); stopExclusionsPolling(); el.btnExclusions.focus(); }
@@ -694,7 +739,7 @@ async function startExclusionsTask(action, type) {
   }
 }
 el.btnExclusionsSync.addEventListener('click', () => startExclusionsTask('exclusions.sync.start', 'sync'));
-el.btnClearExclusions.addEventListener('click', () => { if (window.confirm('Будут очищены списки исключений General и Selective в AdGuard VPN CLI. URL и расписание сохранятся.')) startExclusionsTask('exclusions.clear.start', 'clear'); });
+el.btnClearExclusions.addEventListener('click', () => { if (window.confirm('Будут очищены списки исключений General и Selective в AdGuard VPN. Адреса списков и расписание сохранятся.')) startExclusionsTask('exclusions.clear.start', 'clear'); });
 function formatLoginDuration(milliseconds) { const seconds = Math.max(0, Math.ceil(milliseconds / 1000)); return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`; }
 function loginIsPending(data) { return data?.running || data?.exit_code == null; }
 function renderLoginTiming() {
@@ -801,7 +846,7 @@ el.btnDownloadActivity.addEventListener('click', async () => {
   finally { el.btnDownloadActivity.disabled = false; }
 });
 el.btnClearActivity.addEventListener('click', () => {
-  if (!window.confirm('Удалить историю на странице? Подробный файловый журнал CLI сохранится. Это действие нельзя отменить.')) return;
+  if (!window.confirm('Удалить историю на странице? Полный журнал AdGuard VPN сохранится. Это действие нельзя отменить.')) return;
   execute('Очистка журнала...', 'Журнал очищен', () => api('activity.clear'), async () => { state.journalEntries = []; state.previewEvents = []; state.previewLoaded = true; state.previewError = false; state.previewRequestId += 1; state.activityOffset = 0; state.activityHasMore = false; renderRecentActions(); renderRecentPreview(); updateActivityLoadMore(); });
 });
 el.locationsBody.addEventListener('click', (event) => {
@@ -842,19 +887,19 @@ function setupPanelUpdates() {
   const install = q('panelInstall'), rollback = q('panelRollback'), check = q('panelCheck');
   const buttons = [install, rollback, check];
   const messages = {
-    restored: 'Установка прервана. Рабочая версия восстановлена.',
-    recovery: 'Восстановление не завершено. Планировщик повторит попытку.',
-    interrupted: 'Операция прервана. Повторите попытку.',
-    limited: 'Лимит GitHub API исчерпан. Резервная проверка не удалась.',
-    network: 'Не удалось получить релиз. Проверьте доступ к GitHub и сертификаты.',
-    metadata: 'GitHub ответил, но данные релиза не удалось обработать. Проверьте версию и файлы выпуска.',
-    no_key: 'Ключ проверки отсутствует. Повторите установку с открытым ключом релиза.',
-    signature: 'Подпись пакета не подтверждена. Установка отменена.',
-    invalid: 'Версия или состав пакета не подходят. Проверьте обновления.',
-    busy: 'Выполняется другая операция. Повторите позже.',
-    failed: 'Не удалось завершить операцию.',
-    space: 'Не удалось подтвердить место для обновления и отката. Проверьте раздел Entware.',
-    denied: 'Откройте панель по IP-адресу роутера на порту 8088.'
+    restored: 'Установка прервана. Рабочая версия панели управления восстановлена.',
+    recovery: 'Панель управления ещё не восстановлена. Повторим попытку автоматически.',
+    interrupted: 'Обновление панели управления прервано. Повторите попытку.',
+    limited: 'GitHub временно ограничил проверку обновлений панели управления.',
+    network: 'Не удалось загрузить обновление панели управления. Проверьте доступ к GitHub.',
+    metadata: 'Не удалось прочитать сведения об обновлении панели управления на GitHub.',
+    no_key: 'Нет ключа для проверки обновления. Переустановите панель управления с компьютера.',
+    signature: 'Подпись обновления панели управления не подтверждена. Установка отменена.',
+    invalid: 'Эта версия панели управления не подходит для установки. Проверьте обновления.',
+    busy: 'Панель управления занята. Повторите позже.',
+    failed: 'Не удалось завершить операцию с панелью управления.',
+    space: 'Проверьте, достаточно ли места для обновления панели управления и сохранения предыдущей версии.',
+    denied: 'Откройте панель управления по IP-адресу роутера на порту 8088.'
   };
   let timer, loading = false;
   let pendingVersion = '', announcedVersion = '';
@@ -908,7 +953,7 @@ function setupPanelUpdates() {
       const data = await response.json();
       if (data.error) { message.textContent = messages[data.error] || messages.failed; return; }
       if (data.accepted || data.busy) {
-        message.textContent = data.status === "recovery" ? messages.recovery : 'Выполняется операция…';
+        message.textContent = data.status === "recovery" ? messages.recovery : 'Панель управления обрабатывает запрос…';
         delay = 1800;
         return;
       }
@@ -917,20 +962,20 @@ function setupPanelUpdates() {
       const latest = data.release?.version;
       const available = latest && latest.localeCompare(PANEL_VERSION, 'en', {numeric:true}) > 0;
       el.btnVersionHistory.classList.toggle('has-update', !!available);
-      el.btnVersionHistory.title = available ? 'Доступна версия ' + latest : 'Версия и история изменений';
-      title.textContent = available ? 'Доступна версия ' + latest : 'Обновление панели';
+      el.btnVersionHistory.title = available ? 'Доступна версия панели управления ' + latest : 'Версия панели управления и история изменений';
+      title.textContent = available ? 'Доступна версия панели управления ' + latest : 'Обновление панели управления';
       q('panelUpdateNotes').textContent = available ? data.release.notes : '';
       message.textContent = messages[data.status] || (data.checked
-        ? (available ? 'Проверено ' : 'Новых версий нет. Проверено ') + new Date(data.checked * 1000).toLocaleString('ru-RU', {
+        ? (available ? 'Проверено ' : 'Новых версий панели управления нет. Проверено ') + new Date(data.checked * 1000).toLocaleString('ru-RU', {
             day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false
           })
-        : 'Ожидается первая проверка.');
+        : 'Обновления панели управления ещё не проверялись.');
       cooldown = Number(data.cooldown) * 1000 - Date.now();
       if (cooldown > 0 && cooldown <= 60000) delay = Math.min(delay, cooldown + 250);
       else cooldown = 0;
       if (data.api_reset && ['checked','limited'].includes(data.status)) {
         const time = new Date(Number(data.api_reset) * 1000).toLocaleString('ru-RU');
-        message.textContent += (data.status === 'limited' ? ' Следующая проверка ' : ' Проверено через GitHub Releases. Повторный доступ к API ожидается ') + time + '.';
+        message.textContent += (data.status === 'limited' ? ' Следующая проверка ' : ' Обновления проверены на GitHub. Ограничение запросов действует до ') + time + '.';
       }
       q('storageFromUpdate').classList.toggle('hidden', data.status !== 'space');
       install.hidden = !available;
@@ -939,9 +984,9 @@ function setupPanelUpdates() {
       rollback.dataset.version = data.previous;
       pendingVersion = available ? latest : '';
       announceUpdate();
-      rollback.textContent = 'Вернуть ' + data.previous;
+      rollback.textContent = 'Вернуть версию панели управления ' + data.previous;
     } catch {
-      message.textContent = 'Нет ответа от панели. Повторяем запрос…';
+      message.textContent = 'Нет ответа от панели управления. Повторяем запрос…';
       delay = 5000;
     } finally {
       loading = false;
@@ -953,7 +998,8 @@ function setupPanelUpdates() {
   for (const [button, action] of [[install,'install'], [rollback,'rollback']]) {
     button.addEventListener('click', () => {
       const version = button.dataset.version;
-      if (confirm('Перейти на версию ' + version + '? Панель перезагрузится.')) refresh(action, version);
+      const question = action === 'install' ? 'Обновить панель управления до версии ' : 'Вернуть версию панели управления ';
+      if (confirm(question + version + '? Страница перезагрузится. Версия AdGuard VPN на роутере не изменится.')) refresh(action, version);
     });
   }
   check.addEventListener('click', () => refresh('check'));
